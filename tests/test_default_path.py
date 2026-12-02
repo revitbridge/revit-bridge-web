@@ -56,6 +56,11 @@ def normalize(text: str) -> str:
     return _MS.sub(r"\g<1>0", text)
 
 
+# The snapshot's duration is also counted in its tool event's "size", which stays compared:
+# every test here runs with the duration pinned to the recorded one digit.
+pytestmark = pytest.mark.usefixtures("steady_snapshot_clock")
+
+
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
