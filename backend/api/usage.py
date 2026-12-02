@@ -33,7 +33,7 @@ class CallRow(BaseModel):
     plan_id: str | None = None
     step_id: str | None = None
     mode: str | None = Field(
-        default=None, description="The chat mode the request ran in: single, roles or roles_analyst "
+        default=None, description="The harness profile name the request ran with "
                                   "(null for a call recorded before modes were).")
 
 
@@ -73,8 +73,8 @@ class RunTotal(BaseModel):
     plan_id: str | None = None
     step_id: str | None = None
     mode: str | None = Field(
-        default=None, description="The chat mode the run's calls ran in (single, roles, roles_analyst); "
-                                  "mixed when they ran in more than one; null when none was recorded.")
+        default=None, description="The harness profile name for the run. Mixed profiles are reported as mixed. "
+                                  "Null when none was recorded.")
 
 
 class RunList(BaseModel):

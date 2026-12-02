@@ -8,8 +8,8 @@ back with a new card (at most 3 reports). --execute confirms and runs each accep
 spec instead (it changes the open model), once. The host holds the model configuration
 (LLM_* or MODELS_FILE, read at its start: one host process per configuration); the
 runner sends no model setting and no key. --mode (default auto: the host's default)
-goes as the chat mode with every chat request - single, roles (planner + supervisor) or
-roles_analyst; a cloud host runs its default whatever is asked. The results record the
+names the built-in or configured profile sent with every chat request.
+A cloud host runs its default for the bench. The results record the
 mode asked for and the modes the host ran (chat). --confirm once (default never): when a
 tool or ask task's turn stops at a proposal ready for confirmation (the host's tool
 events: a ready reconcile, no propose_spec), one "yes" follows and the task is scored on
@@ -39,7 +39,7 @@ import httpx
 import yaml
 
 from .metrics import TOKEN_FIELDS, compare_exit_code, compare_runs
-from .runner import CHAT_MODES, CONFIRM_POLICIES, FEEDBACK_ONCE, run_bench, run_labels
+from .runner import CONFIRM_POLICIES, FEEDBACK_ONCE, mode_name, run_bench, run_labels
 
 LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 REQUIRE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -445,10 +445,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="request server-side automatic execution only with --execute")
     run.add_argument("--execute", action="store_true",
                      help="confirm and RUN each accepted spec in Revit (changes the model; off by default)")
-    run.add_argument("--mode", choices=CHAT_MODES, default="auto",
-                     help="the chat mode sent with every chat request: auto (the host's default, the default "
-                          "here), single, roles (planner + supervisor) or roles_analyst; a cloud host runs its "
-                          "default whatever is asked")
+    run.add_argument("--mode", type=mode_name, default="auto",
+                     help="chat profile name sent with every request (default auto, the host's default)")
     run.add_argument("--confirm", choices=CONFIRM_POLICIES, default="never",
                      help="once: when a tool or ask task's turn stops at a proposal ready for confirmation (a "
                           "ready reconcile and no propose_spec in the host's tool events), send one \"yes\" and "

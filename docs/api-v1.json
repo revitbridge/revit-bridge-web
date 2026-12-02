@@ -5297,7 +5297,7 @@
               }
             ],
             "title": "Mode",
-            "description": "The chat mode the request ran in: single, roles or roles_analyst (null for a call recorded before modes were)."
+            "description": "The harness profile name the request ran with (null for a call recorded before modes were)."
           }
         },
         "type": "object",
@@ -5501,19 +5501,14 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "auto",
-                  "single",
-                  "roles",
-                  "roles_analyst"
-                ]
+                "maxLength": 32
               },
               {
                 "type": "null"
               }
             ],
             "title": "Mode",
-            "description": "How the chat runs this request: single (one model loop), roles (planner + supervisor), roles_analyst (analyst + planner + supervisor), or auto (absent or null too): the host's default, /config.json features.chatModeDefault. A local host honours it; a cloud host only with the right X-Admin-Token, else it runs the default. Without the bridge the request runs as single. The mode run is on the turn's first stage event."
+            "description": "A built-in or configured harness profile name. Unknown names return 422. Auto (auto, absent or null) runs /config.json features.chatModeDefault. A local host honours a profile choice. A cloud host requires the admin token to override its default. Without the bridge the request runs as single. The first stage event names the profile."
           }
         },
         "type": "object",
@@ -6630,7 +6625,7 @@
               }
             ],
             "title": "Mode",
-            "description": "The chat mode the run's calls ran in (single, roles, roles_analyst); mixed when they ran in more than one; null when none was recorded."
+            "description": "The harness profile name for the run. Mixed profiles are reported as mixed. Null when none was recorded."
           }
         },
         "type": "object",

@@ -4,7 +4,7 @@
 
 import { uiText } from '../../utils/strings'
 import type { ChatMode, RuntimeFeatures } from '../../config'
-import { isChatMode, modeLabel, pickableModes } from './chatMode'
+import { modeLabel, pickableModes } from './chatMode'
 
 interface Props {
   features: Pick<RuntimeFeatures, 'chatModes' | 'chatModeDefault'>
@@ -21,7 +21,7 @@ export default function ChatModeSelect({ features, mode, onChange, disabled }: P
     <label className="chat-mode" title={uiText("How the chat runs your requests: one model, or roles with their own models")}>
       <span className="chat-mode-label">{uiText("Mode")}</span>
       <select className="chat-mode-select" value={value} disabled={disabled}
-        onChange={e => { if (isChatMode(e.target.value)) onChange(e.target.value) }}>
+        onChange={e => { if (modes.includes(e.target.value)) onChange(e.target.value) }}>
         {modes.map(m => <option key={m} value={m}>{modeLabel(m, features.chatModeDefault)}</option>)}
       </select>
     </label>

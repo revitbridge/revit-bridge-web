@@ -12,8 +12,8 @@ card would send it, at most ``MAX_FEEDBACK_TURNS`` reports per task. With
 (``POST /api/v1/bridge/spec/confirm``) and run (``POST /api/v1/bridge/tools/{name}/run``)
 - that changes the open model - and the real result goes back instead, once.
 
-The chat mode (``mode``: ``auto``, the host's default, or ``single``, ``roles``,
-``roles_analyst``) goes as ``mode`` in every chat request of the run. A local host runs
+The chat mode (``auto``, the host's default, or a built-in or file profile name)
+goes as ``mode`` in every chat request of the run. A local host runs
 it; a cloud host runs its default instead (it honours a mode for an admin only, and the
 bench sends no admin token). The results record the mode asked for (``chat_mode``), the
 host's default (``chat.host``: ``/config.json`` ``features.chatModeDefault``, or
@@ -48,6 +48,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import time
 from urllib.parse import quote
 
@@ -76,7 +77,7 @@ FEEDBACK_FOLLOWS = f"follows send-backs (at most {MAX_FEEDBACK_TURNS} reports pe
 FEEDBACK_ONCE = "one report per task"
 MENTIONS_PATH = "/api/v1/bridge/mentions"
 PICK_LIMIT = 200                 # the most the host lists for one pick
-CHAT_MODES = ("auto", "single", "roles", "roles_analyst")
+MODE_NAME = re.compile(r"[a-z0-9_]{1,32}")
 CONFIRM_POLICIES = ("never", "once")
 # The designer's answer to a proposal the model waits on (confirm once).
 CONFIRM_MESSAGE = "yes"
@@ -500,6 +501,12 @@ def run_labels(label: str, repeat: int) -> list[str]:
     return [f"{label}-{index}" for index in range(1, repeat + 1)]
 
 
+def mode_name(value: str) -> str:
+    if not MODE_NAME.fullmatch(value):
+        raise ValueError("mode must be 1-32 lowercase letters, digits or underscores")
+    return value
+
+
 def run_bench(client: httpx.Client, base: str, label: str, tasks: list[dict], fixture: dict | None = None, *,
               repeat: int = 1, skip_requires=(), include_placeholder_ids: bool = False,
               execute: bool = False, mode: str = "auto", confirm: str = "never", run: str = "confirm") -> dict:
@@ -508,8 +515,7 @@ def run_bench(client: httpx.Client, base: str, label: str, tasks: list[dict], fi
     request carries ``mode``, and ``confirm`` is the confirmation policy (see the module).
     Refuses (ValueError, before any chat) a label the host already has calls for: its line
     would mix two runs; and a mode or policy that is not one of the known."""
-    if mode not in CHAT_MODES:
-        raise ValueError(f"mode must be one of {', '.join(CHAT_MODES)}")
+    mode_name(mode)
     if confirm not in CONFIRM_POLICIES:
         raise ValueError(f"confirm must be one of {', '.join(CONFIRM_POLICIES)}")
     labels = run_labels(label, repeat)
@@ -547,7 +553,7 @@ def chat_mode(features: dict | None, runs: list[dict]) -> dict:
     roles the events named."""
     features = features or {}
     default = features.get("chatModeDefault")
-    if default not in CHAT_MODES[1:]:
+    if not isinstance(default, str) or not MODE_NAME.fullmatch(default) or default == "auto":
         default = "single" if features.get("roles") is False else None
     tasks = [task for run in runs for task in run["tasks"]]
     seen = dict.fromkeys(role for task in tasks for role in task.get("by_role", {}))

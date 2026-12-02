@@ -48,6 +48,8 @@ demand. /config.json publishes the browser-facing subset.
                                 supervisor); default DATA_DIR/models.yml. No file
                                 there: LLM_* and the headers as above. Given and
                                 missing, or invalid: no start (backend.models_file)
+    HARNESS_FILE                named chat profiles; default DATA_DIR/harness.yml.
+                                A file default overrides the environment's chat mode.
     LLM_SINGLE_MODEL            "1": the chat's default mode is single - one model loop
                                 (the planner's model, the whole host text, every
                                 tool), as before the roles split. Default: the roles
@@ -63,7 +65,7 @@ demand. /config.json publishes the browser-facing subset.
                                 (analyst + planner + supervisor)
 
 The chat's mode (``chat_mode_default``, what a request's ``mode: auto`` runs):
-``single`` with LLM_SINGLE_MODEL=1, else ``roles_analyst`` with ROLES_ANALYST=on, else
+the harness file's default when set, else ``single`` with LLM_SINGLE_MODEL=1, else ``roles_analyst`` with ROLES_ANALYST=on, else
 ``roles``. A request may name another one (``resolve_chat_mode``): a local host honours
 it, a cloud host only for an admin-authenticated request.
     ADMIN_PASSWORD             cloud only, required there: the X-Admin-Token of
@@ -108,6 +110,9 @@ from functools import lru_cache
 from pathlib import Path
 from revit_bridge.revit.settings import env_flag
 
+from backend.config_file import ConfigError
+from backend.harness.profiles import AUTO, CHAT_MODES, REQUEST_MODES, ROLES, ROLES_ANALYST, SINGLE, Harness, load_harness
+
 DEFAULT_PORT = 7860
 DEFAULT_MAX_DEVICES = 20
 MODELS_FILE_NAME = "models.yml"           # in DATA_DIR unless MODELS_FILE names another
@@ -135,18 +140,6 @@ RETIRED_VARIABLES = {
 }
 
 
-class ConfigError(RuntimeError):
-    """The environment describes a deployment that cannot run; refuse to start."""
-
-
-# The chat's modes (backend.api.chat): the one loop, planner + supervisor, analyst + planner +
-# supervisor; a request's "auto" (or none) is the host's default.
-SINGLE, ROLES, ROLES_ANALYST = "single", "roles", "roles_analyst"
-CHAT_MODES = (SINGLE, ROLES, ROLES_ANALYST)
-AUTO = "auto"
-REQUEST_MODES = (AUTO, *CHAT_MODES)
-
-
 @dataclass(frozen=True)
 class WebSettings:
     mode: str = LOCAL
@@ -168,6 +161,7 @@ class WebSettings:
     # file MODELS_FILE names must exist; at the default path it is optional.
     models_file: Path = Path("data") / MODELS_FILE_NAME
     models_file_explicit: bool = False
+    harness: Harness = field(default_factory=Harness)
     # LLM_SINGLE_MODEL=1: the one model loop of the chat instead of the three roles.
     single_model: bool = False
     # With the roles: the planner's tools ("route" or "all", ROLES_PLANNER_TOOLS) and whether
@@ -209,6 +203,7 @@ class WebSettings:
         host = env.get("HOST", "").strip() or DEFAULT_HOST[mode]
         data_dir = Path(env.get("DATA_DIR", "").strip() or "data")
         models_file = env.get("MODELS_FILE", "").strip()
+        harness_file = env.get("HARNESS_FILE", "").strip()
         extra_names = [s.strip().casefold() for s in env.get("AUTO_RUN_EXCLUDE", "").split(",") if s.strip()]
         if extra_names:
             from revit_bridge.capabilities import ToolStore
@@ -240,6 +235,8 @@ class WebSettings:
             llm_max_tokens=_max_tokens(env.get("LLM_MAX_TOKENS")),
             models_file=Path(models_file) if models_file else data_dir / MODELS_FILE_NAME,
             models_file_explicit=bool(models_file),
+            harness=load_harness(Path(harness_file) if harness_file else data_dir / "harness.yml",
+                                 explicit=bool(harness_file)),
             single_model=env_flag("LLM_SINGLE_MODEL", env),
             roles_planner_tools=_choice(env.get("ROLES_PLANNER_TOOLS"), "ROLES_PLANNER_TOOLS", ("route", "all")),
             roles_analyst=_choice(env.get("ROLES_ANALYST"), "ROLES_ANALYST", ("off", "on")) == "on",
@@ -290,22 +287,23 @@ class WebSettings:
 
     @property
     def chat_mode_default(self) -> str:
-        """What the chat runs when a request names no mode (or ``auto``): ``single`` with
-        LLM_SINGLE_MODEL=1, else ``roles_analyst`` with ROLES_ANALYST=on, else ``roles``."""
+        """The file's default profile, else the built-in selected by the environment."""
+        if self.harness.default is not None:
+            return self.harness.default
         if self.single_model:
             return SINGLE
         return ROLES_ANALYST if self.roles_analyst else ROLES
 
     def chat_modes(self, admin: bool) -> list[str]:
-        """The modes a caller may pick (``auto`` first): all four on a local host, and on a cloud
+        """The modes a caller may pick (``auto`` first): all profiles on a local host, and on a cloud
         host for an admin-authenticated caller; ``auto`` alone for anyone else on a cloud host."""
-        return list(REQUEST_MODES) if admin or not self.cloud else [AUTO]
+        return [*REQUEST_MODES, *self.harness.profiles] if admin or not self.cloud else [AUTO]
 
     def resolve_chat_mode(self, requested: str | None, admin: bool) -> str:
         """The mode a request runs in: the one it names, when this caller may pick it
         (``chat_modes``); else - none named, ``auto``, or a visitor's choice on a cloud host,
         which is ignored - the default."""
-        if requested in CHAT_MODES and requested in self.chat_modes(admin):
+        if requested is not None and requested != AUTO and requested in self.chat_modes(admin):
             return requested
         return self.chat_mode_default
 
@@ -336,8 +334,8 @@ class WebSettings:
                 "serverModel": self.server_model_configured,
                 "admin": bool(self.admin_password),
                 "maxDevices": self.max_devices,
-                # the chat splits each message into roles by default (false: LLM_SINGLE_MODEL=1)
-                "roles": not self.single_model,
+                # Whether the default profile runs the roles.
+                "roles": self.harness.profile(self.chat_mode_default).base != SINGLE,
                 # the chat modes this caller may pick, and what auto runs here
                 "chatModes": self.chat_modes(admin),
                 "runModes": ["confirm", "auto"] if self.auto_run and (admin or not self.cloud) else ["confirm"],

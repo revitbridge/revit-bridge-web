@@ -72,11 +72,15 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import httpx
-import yaml
 
+from backend.config_file import (
+    ENTRY_NAME, MAX_FILE_BYTES as MAX_FILE_BYTES, SHOWN_ENTRY_MAX, SHOWN_NAME,
+    ConfigYamlLoader as ModelsYamlLoader, entry_label as entry_label, read_config_file, shown_field,
+)
 from backend.config import ConfigError, WebSettings, get_settings
 from backend.harness.names import ALL_ROLES, ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, SUPERVISOR
 from backend.model_settings import ModelStore, Profile, StoreUnavailable, masked, read_profiles, store_exists
@@ -92,19 +96,13 @@ ROLES = CHAT_ROLES
 REQUIRED_FIELDS = ("base_url", "model", "api_key_env")
 OPTIONAL_FIELDS = ("max_tokens", "temperature", "api", "max_tokens_param", "reasoning_effort", "timeout_s", "vision")
 ENTRY_FIELDS = ", ".join(REQUIRED_FIELDS + OPTIONAL_FIELDS)
-MAX_FILE_BYTES = 64 * 1024
 MAX_MODEL_NAME = 200                       # what llm_calls keeps of a model name
 MAX_TOKENS_LIMIT = 2 ** 31 - 1
 TEMPERATURE_RANGE = (0.0, 2.0)             # the OpenAI-compatible range
 TIMEOUT_RANGE = (10, 900)                  # timeout_s, seconds
-_ENTRY_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 _ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,127}")
-# A field name of the file is shown in a message only when it cannot be a key: no digit,
-# no dash, at most 32 characters. Anything else is "a field (name not shown)".
-_SHOWN_NAME = re.compile(r"[a-z_]{1,32}")
 # Names that could be a pasted key are not shown: an entry name longer than this is
 # "<entry #N>" in messages and logs, a longer key variable name is not logged.
-SHOWN_ENTRY_MAX = 16
 SHOWN_ENV_MAX = 40
 _SECRET_WORDS = ("key", "token", "secret", "password", "passwd", "auth", "bearer", "credential", "cookie")
 
@@ -205,51 +203,6 @@ class ModelTarget:
 
 
 # -- reading the file ----------------------------------------------------------------------
-
-class ModelsYamlLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` without aliases (as ``bridge.PackYamlLoader``: ``*name`` lets a
-    few bytes stand for a large or self-containing structure) and without a key given
-    twice in one mapping, where the second would silently win."""
-
-    def compose_node(self, parent, index):
-        if self.check_event(yaml.AliasEvent):
-            event = self.peek_event()
-            raise yaml.composer.ComposerError(None, None, "aliases (*name) are not allowed", event.start_mark)
-        return super().compose_node(parent, index)
-
-    def construct_mapping(self, node, deep=False):
-        seen: set[str] = set()
-        for key_node, _ in node.value:
-            if isinstance(key_node, yaml.ScalarNode):
-                if key_node.value in seen:
-                    raise yaml.constructor.ConstructorError(
-                        None, None, "a key is given twice in one mapping", key_node.start_mark)
-                seen.add(key_node.value)
-        return super().construct_mapping(node, deep=deep)
-
-
-def _yaml_problem(exc: Exception) -> str:
-    """What PyYAML found and where, without the line itself (``str(exc)`` quotes it, and
-    the line may hold a key): the problem with anything quoted in it blanked out."""
-    if isinstance(exc, RecursionError):
-        return "not valid YAML (nested too deep)"
-    problem = getattr(exc, "problem", None) or getattr(exc, "context", None) or type(exc).__name__
-    problem = re.sub(r"'[^']*'|\"[^\"]*\"|`[^`]*`", "...", str(problem)).strip()[:120]
-    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
-    where = f"line {mark.line + 1}, column {mark.column + 1}: " if mark is not None else ""
-    return f"not valid YAML ({where}{problem})"
-
-
-def _shown(name) -> str:
-    """A key of the file as a message may show it: quoted when it cannot be a key value."""
-    return f"'{name}'" if isinstance(name, str) and _SHOWN_NAME.fullmatch(name) else "a field (name not shown)"
-
-
-def entry_label(name: str, position: int) -> str:
-    """An entry as messages and logs name it: its name when it is at most
-    ``SHOWN_ENTRY_MAX`` characters, else ``<entry #N>`` (N counts from 1 in the file)."""
-    return name if len(name) <= SHOWN_ENTRY_MAX else f"<entry #{position}>"
-
 
 def _looks_secret(name) -> bool:
     return isinstance(name, str) and any(word in name.lower() for word in _SECRET_WORDS)
@@ -352,11 +305,11 @@ def _entry(name: str, position: int, raw, problems: list[str],
         if key == "extra_headers":
             problems.append(f"{prefix}.extra_headers: not allowed (headers could carry a key)")
         elif _looks_secret(key):
-            where = f"{prefix}.{key}" if _SHOWN_NAME.fullmatch(key) else f"{prefix}: a field (name not shown)"
+            where = f"{prefix}.{key}" if SHOWN_NAME.fullmatch(key) else f"{prefix}: a field (name not shown)"
             problems.append(f"{where}: not allowed - keys never go in this file: put the key in an "
                             f"environment variable and name that variable in api_key_env")
         else:
-            problems.append(f"{prefix}: {_shown(key)} is not a field of an entry ({ENTRY_FIELDS})")
+            problems.append(f"{prefix}: {shown_field(key)} is not a field of an entry ({ENTRY_FIELDS})")
     for key in REQUIRED_FIELDS:
         if key not in raw:
             problems.append(f"{prefix}.{key}: missing")
@@ -399,7 +352,7 @@ def parse_models(data, path: Path, *, allow_http: bool = False) -> ModelsFile:
     else:
         for key in data:
             if key not in ("models", "roles"):
-                problems.append(f"{_shown(key)}: not a field of the file (only models and roles)")
+                problems.append(f"{shown_field(key)}: not a field of the file (only models and roles)")
         models = data.get("models")
         if "models" not in data:
             problems.append("models: missing")
@@ -407,7 +360,7 @@ def parse_models(data, path: Path, *, allow_http: bool = False) -> ModelsFile:
             problems.append("models: must be a mapping of entry names to entries, with one entry at least")
         else:
             for position, (name, raw) in enumerate(models.items(), start=1):
-                if not isinstance(name, str) or not _ENTRY_NAME.fullmatch(name):
+                if not isinstance(name, str) or not ENTRY_NAME.fullmatch(name):
                     problems.append(f"models: the name of entry {position} must be 1-32 letters, digits, '.', "
                                     f"'_' or '-' (not shown)")
                     continue
@@ -422,7 +375,7 @@ def parse_models(data, path: Path, *, allow_http: bool = False) -> ModelsFile:
         else:
             for role, target in named.items():
                 if role not in ALL_ROLES:
-                    problems.append(f"roles: {_shown(role)} is not a role ({', '.join(ALL_ROLES)})")
+                    problems.append(f"roles: {shown_field(role)} is not a role ({', '.join(ALL_ROLES)})")
                 elif not isinstance(target, str) or not isinstance(models, dict) or target not in models:
                     problems.append(f"roles.{role}: must name an entry under models")
                 else:
@@ -441,39 +394,9 @@ def load_models(path: Path, *, explicit: bool = False, allow_http: bool = False)
     """The models file at ``path``, checked; None when there is no file and ``explicit`` is
     false (the default path); ``ConfigError`` for anything else that is not a valid file.
     ``allow_http``: ``LLM_ALLOW_HTTP`` (``parse_models``)."""
-    where = f"models file {path}"
-    try:
-        if not path.exists():
-            if explicit:
-                raise ConfigError(f"MODELS_FILE names {path}, where there is no file: create it (see "
-                                  f"models.example.yml) or unset MODELS_FILE to take the model from LLM_*")
-            return None
-        if not path.is_file():
-            raise ConfigError(f"{where}: not a file")
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise ConfigError(f"{where}: larger than {MAX_FILE_BYTES // 1024} KB")
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise ConfigError(f"{where}: cannot be read ({type(exc).__name__})") from None
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise ConfigError(f"{where}: not UTF-8 text") from None
-    try:
-        data = yaml.load(text, Loader=ModelsYamlLoader)  # noqa: S506 - a SafeLoader subclass
-    except (yaml.YAMLError, RecursionError) as exc:
-        raise ConfigError(f"{where}: {_yaml_problem(exc)}") from None
-    except Exception as exc:  # noqa: BLE001
-        # PyYAML's constructors raise plain ValueError, KeyError, AttributeError... for a
-        # scalar of the wrong form (!!int text, !!bool x, 2024-02-30, a 5000-digit int), and
-        # their text quotes the value: the exception's type only.
-        raise ConfigError(f"{where}: not valid YAML (a value YAML cannot read: {type(exc).__name__})") from None
-    try:
-        return parse_models(data, path, allow_http=allow_http)
-    except ConfigError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - whatever the data was, never its text
-        raise ConfigError(f"{where}: cannot be checked ({type(exc).__name__})") from None
+    return read_config_file(path, "models", explicit, partial(parse_models, allow_http=allow_http),
+                            missing_hint="create it (see models.example.yml) or unset MODELS_FILE "
+                                         "to take the model from LLM_*")
 
 
 _loaded: tuple[WebSettings, ModelsFile | None] | None = None
@@ -579,7 +502,11 @@ def source_role(role: str, store: ModelStore, models: ModelsFile | None) -> str:
 
 
 def selected_target(role: str, store: ModelStore, settings: WebSettings, models: ModelsFile | None) -> ModelTarget | None:
-    name = store.selection.get(role)
+    return entry_target(store.selection.get(role), store, settings, models)
+
+
+def entry_target(name: str | None, store: ModelStore, settings: WebSettings, models: ModelsFile | None) -> ModelTarget | None:
+    """The library target for either a page selection or a harness escalation."""
     if models and name in models.entries:
         entry = models.entries[name]
         return file_target(server_model(settings, entry, None), entry, settings.llm_max_tokens)
@@ -588,6 +515,22 @@ def selected_target(role: str, store: ModelStore, settings: WebSettings, models:
         return ModelTarget(LLMSettings(profile.base_url, profile.model, profile.key),
                            max_tokens=settings.llm_max_tokens, api=profile.api, vision=profile.vision)
     return None
+
+
+def checked_target(target: ModelTarget, settings: WebSettings, models: ModelsFile | None) -> ModelTarget:
+    keys = (target.api_key,)
+    if target.entry is None:  # Saved selection; file targets carry their entry name.
+        keys += host_keys(settings, models)
+    if fields_contain_key((target.model, target.base_url), keys):
+        raise LLMError("Model names and endpoints must not contain an API key", 400)
+    return target
+
+
+async def resolve_entry(name: str) -> ModelTarget | None:
+    settings, models = get_settings(), get_models()
+    store = await asyncio.to_thread(runtime_profiles, settings, models)
+    target = entry_target(name, store, settings, models)
+    return checked_target(target, settings, models) if target else None
 
 
 def effective_model(role: str, store: ModelStore, settings: WebSettings, models: ModelsFile | None) -> LLMSettings:
@@ -666,12 +609,7 @@ async def resolve(role: str, request_overrides: Mapping[str, str], *, settings: 
     role = source_role(role, store, models)
     selected = selected_target(role, store, settings, models)
     if selected:
-        keys = (selected.api_key,)
-        if selected.entry is None:  # Saved selection; file targets carry their entry name.
-            keys += host_keys(settings, models)
-        if fields_contain_key((selected.model, selected.base_url), keys):
-            raise LLMError("Model names and endpoints must not contain an API key", 400)
-        return selected
+        return checked_target(selected, settings, models)
     if not settings.allow_browser_keys and HEADER_KEY in request_overrides:
         raise LLMError(BROWSER_KEYS_DISABLED, 400)
     profile = store.profiles.get(role) or store.profiles.get("shared")

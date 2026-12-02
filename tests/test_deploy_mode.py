@@ -295,6 +295,7 @@ def test_a_local_host_publishes_no_relay(make_client, local_env):
         "autoRun": {"max_steps": 8, "excluded_tools": ["delete_elements", "delete_selected", "delete_elements_by_category"]},
         "authoring": True,
         "roles": False, "chatModes": ["auto", "single", "roles", "roles_analyst"], "chatModeDefault": "single",
+        "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer"]},
         "slotTokenRequired": False, "maxSlots": 0,
         "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None}, "modelsFile": False,
         "modelLibrary": [],

@@ -35,6 +35,7 @@ def test_health_and_config_json(make_client, env):
             "authoring": False,
             "chatModes": ["auto"],
             "chatModeDefault": "single",
+            "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer"]},
             # kept until the connect page of 7.3 reads maxDevices
             "slotTokenRequired": False,
             "maxSlots": 3,

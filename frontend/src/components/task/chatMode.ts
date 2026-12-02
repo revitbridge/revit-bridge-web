@@ -18,16 +18,13 @@ export const MODE_LABELS: Record<ChatMode, string> = {
   roles_analyst: 'Analyst + planner + supervisor',
 }
 
-export const isChatMode = (value: unknown): value is ChatMode =>
-  typeof value === 'string' && (CHAT_MODES as readonly string[]).includes(value)
-
 export const CHAT_MODE_KEY = 'rb_chat_mode'
 
 /* The remembered pick; 'auto' when there is none or storage cannot be read. */
 export function loadChatMode(): ChatMode {
   try {
     const value = localStorage.getItem(CHAT_MODE_KEY)
-    return isChatMode(value) ? value : 'auto'
+    return value && [...CHAT_MODES, ...getConfig().features.chatModes].includes(value) ? value : 'auto'
   } catch {
     return 'auto'
   }
@@ -55,8 +52,9 @@ export function requestMode(features: Pick<RuntimeFeatures, 'chatModes'>, picked
 
 /* An option's label; Auto names what it runs on this host. */
 export function modeLabel(mode: ChatMode, resolved: ResolvedMode | null): string {
-  if (mode === 'auto') return resolved ? `${uiText(MODE_LABELS.auto)} (${uiText(MODE_LABELS[resolved])})` : uiText(MODE_LABELS.auto)
-  return uiText(MODE_LABELS[mode])
+  const name = mode === 'auto' && resolved ? resolved : mode
+  const label = Object.hasOwn(MODE_LABELS, name) ? uiText(MODE_LABELS[name]) : name
+  return mode === 'auto' && resolved ? `${uiText(MODE_LABELS.auto)} (${label})` : label
 }
 
 interface ChatModeState {
