@@ -47,3 +47,15 @@ def test_oversize_message_stays_one_json_object(text):
     data = payload(h.reviewer_message(text, spec, report))
     assert isinstance(data["proposed_spec"], str)
     assert data["reconcile"]["ready"] is True
+
+
+def test_original_brief_and_current_message_share_the_text_budget():
+    spec = {"action": {"tool": "example"}}
+    report = {"ready": True}
+    data = payload(h.reviewer_message("answer", spec, report, designer_request="r" * 4100))
+    assert data["designer_request"] == "r" * 4000
+    assert "designer_request" not in payload(h.reviewer_message("same", spec, report, designer_request="same"))
+    data = payload(h.reviewer_message("\x00" * 4000, spec, report, designer_request="\x01" * 4000))
+    length = len(data["designer_request"])
+    assert 0 < length < 4000 and data["designer_request"] == "\x01" * length
+    assert data["designer_message"] == "\x00" * length and data["proposed_spec"] == spec

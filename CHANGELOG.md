@@ -17,6 +17,7 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Changed
 
+- An older host cannot read settings saved with a reviewer selection and ignores the saved model groups until that selection is removed.
 - A budget stop during an auto-run report sends an `error` event on the stream.
   The notice identifies the retained result and explains how to trigger the missing report.
   A model output limit during an auto-run report still breaks off the stream and

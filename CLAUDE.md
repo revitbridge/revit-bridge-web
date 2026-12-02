@@ -149,9 +149,10 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   An escalated repair stays in the open stage, whose events keep the role's normal model, while
   the `usage` event and `llm_calls` row record the model used for the call.
   Output exhaustion ends the turn immediately.
-- Review only accepted planner cards in profiles that enable the reviewer. Saved workflow cards
-  bypass review. The first revise withholds the card, restores the previous proposal and closes
-  outstanding tool calls. The next revise releases the card. Run review before auto-execution.
+- Review accepted planner cards before auto-execution in profiles that enable the reviewer. Saved
+  workflow cards bypass review. Reviewer model failures release the card. An interrupted review,
+  including a budget or output limit, keeps the previous proposal and records `card_withheld`.
+  Send back at most once, only with another planner tool round available, closing outstanding calls.
   Reviewer prompts, replies and repairs stay outside the session history.
 - `Turn.loop` checks the profile budget immediately before dispatch. The round counter and
   monotonic time from turn creation cover all roles, repairs, and auto-run reports in one SSE

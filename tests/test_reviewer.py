@@ -1,8 +1,11 @@
+import asyncio
 import json
+from contextlib import aclosing
 from types import SimpleNamespace
 
 import pytest
 from revit_bridge.mentions import mention_block
+from starlette.requests import Request
 
 from backend import roles
 from backend.api import chat
@@ -19,7 +22,7 @@ from tests.test_mentions import L2, picker
 from tests.test_models_file import MIXED, keys, write_models
 from tests.test_multi_step import STEPS, request
 from tests.test_provider_compat import LIMIT
-from tests.test_roles import DONE
+from tests.test_roles import DONE, FAILED
 from tests.test_workflows import definition, save
 
 
@@ -127,7 +130,7 @@ def test_send_back_keeps_an_earlier_card_and_resets_next_request(client, revit, 
     assert not events(frames, "spec") and session.spec == accepted["spec"]
 
 
-def test_reviewer_sees_only_this_message_selections_spec_and_reconcile(client, picker, reviewer_model):
+def test_reviewer_sees_the_brief_message_selections_spec_and_reconcile(client, picker, reviewer_model):
     session = get_session_store().get_or_create()
     session.add_message("user", "Earlier private conversation.")
     reviewer_model.script("planner", wall(), text_turn("Ready."))
@@ -141,6 +144,7 @@ def test_reviewer_sees_only_this_message_selections_spec_and_reconcile(client, p
     assert system == {"role": "system", "content": chat.build_role_prompt("reviewer")}
     assert user["role"] == "user"
     assert json.loads(user["content"].split("\n", 1)[1]) == {
+        "designer_request": "The picked level",
         "designer_message": "The picked level\n\n" + mention_block([L2], "en"),
         "proposed_spec": card["spec"], "reconcile": card["reconcile"]}
     assert system not in session.history and user not in session.history
@@ -163,6 +167,77 @@ def test_two_unreadable_reviews_pass_and_escalate_only_the_repair(keys, tmp_path
     assert [r["model"] for r in get_log_store().calls_of_session(sid) if r["role"] == "reviewer"] == [
         "small-model", "main-model"]
     assert repair["messages"][-1] not in get_session_store().get(sid).history
+
+
+@pytest.mark.parametrize("failure", ["resolve", "http-500"])
+def test_reviewer_model_failure_releases_card(client, revit, reviewer_model, monkeypatch, caplog, failure):
+    if failure == "resolve":
+        resolve = chat.resolve_model
+
+        async def fail_reviewer(role, headers):
+            if role == roles.REVIEWER:
+                raise chat.LLMError("private endpoint detail")
+            return await resolve(role, headers)
+
+        monkeypatch.setattr(chat, "resolve_model", fail_reviewer)
+    # The fake endpoint returns HTTP 500 for a role with no scripted reply.
+    reviewer_model.script("planner", wall(), text_turn("Ready."))
+    sid, frames = request(client, message=BRIEF)
+    card, = events(frames, "spec")
+    assert get_session_store().get(sid).spec == card["spec"]
+    assert frames[-1][0] == "done" and not events(frames, "review")
+    assert [s["status"] for s in events(frames, "stage") if s["role"] == "reviewer"] == (
+        [] if failure == "resolve" else ["start", "end"])
+    assert len(reviewer_model.requests_of("reviewer")) == (0 if failure == "resolve" else 1)
+    assert len([r for r in get_log_store().calls_of_session(sid) if r["role"] == "reviewer"]) <= 1
+    assert [r.getMessage() for r in caplog.records if r.name == "backend.chat" and r.levelname == "WARNING"] == [
+        "Harness profile checked: reviewer unavailable (LLMError)"]
+
+
+def test_first_revise_on_the_last_tool_round_releases_card(client, revit, reviewer_model):
+    rounds = chat.REGISTRY[roles.PLANNER].max_rounds
+    reads = [tool_turn(("list_tools", {})) for _ in range(rounds - 1)]
+    reviewer_model.script("planner", *reads, wall(), text_turn("Ready."))
+    reviewer_model.script("reviewer", json_turn(REVISE))
+    _, frames = request(client, message=BRIEF)
+    review, = events(frames, "review")
+    assert review == {"verdict": "revise", "note": REVISE["note"], "sent_back": False}
+    assert frames[frames.index(("review", review)) + 1][0] == "spec"
+    last = reviewer_model.requests_of("planner")[-1]
+    assert "tools" not in last and roles.REVIEW_PREFIX not in str(last["messages"])
+
+
+def test_review_after_supervisor_retry_gets_original_brief(client, revit, reviewer_model):
+    reviewer_model.script("planner", wall(), text_turn("First card."), wall(), text_turn("Revised card."))
+    reviewer_model.script("supervisor", json_turn({"verdict": "retry", "report": "Failed.", "fix": "Try again."}))
+    reviewer_model.script("reviewer", json_turn(PASS), json_turn(PASS))
+    sid, _ = request(client, message=BRIEF)
+    _, frames = request(client, session_id=sid, execution=FAILED)
+    card, = events(frames, "spec")
+    first, retry = [json.loads(r["messages"][1]["content"].split("\n", 1)[1])
+                    for r in reviewer_model.requests_of("reviewer")]
+    assert first["designer_message"] == BRIEF and "designer_request" not in first
+    assert retry == {"designer_request": BRIEF, "designer_message": "", "proposed_spec": card["spec"],
+                     "reconcile": card["reconcile"]}
+
+
+def test_review_after_form_answer_gets_brief_and_verified_answers(client, revit, reviewer_model):
+    question = {"id": "level", "text": "Which level?", "options": [
+        {"value": "L1", "label": "Level one"}, {"value": "L2", "label": "Level two"}]}
+    reviewer_model.script("planner", tool_turn(("ask_designer", {"questions": [question]})),
+                          wall(), text_turn("Ready."))
+    reviewer_model.script("reviewer", json_turn(PASS))
+    sid, frames = request(client, message=BRIEF)
+    asked, = events(frames, "questions")
+    answer = {"ask_id": asked["ask_id"], "items": [{"id": "level", **question["options"][0]}]}
+    _, frames = request(client, session_id=sid, message="Level one", answers=answer)
+    assert len(events(frames, "spec")) == 1
+    review, = reviewer_model.requests_of("reviewer")
+    data = json.loads(review["messages"][1]["content"].split("\n", 1)[1])
+    assert data["designer_request"] == BRIEF
+    words, answers = data["designer_message"].split(roles.ANSWERS_PREFIX)
+    assert words.strip() == "Level one" and json.loads(answers)["ask_id"] == asked["ask_id"]
+    assert json.loads(answers)["items"][0]["value"] == "L1"
 
 
 def test_planner_escalates_the_next_call_after_send_back(keys, tmp_path, revit, reviewer_model):
@@ -225,6 +300,81 @@ def test_review_counts_against_the_turn_budget(env, tmp_path, revit, reviewer_mo
     assert reviewer_model.roles == ["planner", "reviewer"]
     assert [u["round"] for u in events(frames, "usage")] == [1, 2]
     assert len(events(frames, "spec")) == 1 and "model_calls = 2" in events(frames, "error")[0]["detail"]
+
+
+def assert_withheld_history(session):
+    assistant, *results = session.history[1:]
+    assert assistant["role"] == "assistant"
+    assert [c["function"]["name"] for c in assistant["tool_calls"]] == ["propose_spec", "list_tools"]
+    assert [m["tool_call_id"] for m in results if m["role"] == "tool"] == [c["id"] for c in assistant["tool_calls"]]
+    assert [json.loads(m["content"]) for m in results] == [
+        {"accepted": False, "error": "card_withheld", "message":
+         "This card was not shown to the designer: its review did not finish. Propose it again if it is still wanted."},
+        {"error": "card_pending"}]
+
+
+@pytest.mark.parametrize("language,notice", [
+    ("en", "The planner proposed a card, but its review did not finish, so the card was not shown."),
+    ("zh", "规划员已提议任务卡，但审阅未完成，因此未显示该卡。"),
+])
+def test_budget_during_review_closes_tool_history(env, tmp_path, revit, reviewer_model, language, notice):
+    client = configured(env, tmp_path, budget={"model_calls": 1})
+    reviewer_model.script("planner", tool_turn(("propose_spec", {"spec": spec_for("create_wall", **WALL)}),
+                                              ("list_tools", {})))
+    response = client.post("/api/chat", headers={**HEADERS, "Accept-Language": language}, json={"message": BRIEF})
+    frames = sse(response.text)
+    assert notice in events(frames, "error")[0]["detail"]
+    assert not events(frames, "spec") and not events(frames, "review")
+    running, closed = events(frames, "tool")
+    assert (running["status"], closed["status"]) == ("running", "ok") and '"accepted": true' in closed["preview"]
+    session = get_session_store().get(response.headers["X-Session-Id"])
+    assert session.spec is None
+    assert_withheld_history(session)
+
+
+@pytest.mark.parametrize("boundary", ["tool", "stage"])
+def test_disconnect_during_review_closes_tool_history_before_next_request(client, revit, reviewer_model, boundary):
+    reviewer_model.script("planner", tool_turn(("propose_spec", {"spec": spec_for("create_wall", **WALL)}),
+                                              ("list_tools", {})))
+
+    async def disconnect():
+        incoming = Request({"type": "http", "method": "POST", "path": "/api/chat",
+                            "headers": [(k.lower().encode(), v.encode()) for k, v in HEADERS.items()],
+                            "client": ("127.0.0.1", 45000)})
+        response = await chat.chat(chat.ChatRequest(message=BRIEF), incoming, None)
+        async with aclosing(response.body_iterator) as stream:
+            async for frame in stream:
+                (kind, data), = sse(frame)
+                if kind == boundary and (data["role"] == "reviewer" or data.get("status") == "ok"):
+                    break
+            else:
+                pytest.fail(f"Missing {boundary} frame")
+        session = get_session_store().get(response.headers["X-Session-Id"])
+        assert not session.bridge_turn.locked() and session.spec is None
+        assert_withheld_history(session)
+
+    asyncio.run(disconnect())
+
+
+@pytest.mark.parametrize("language,notice", [
+    ("en", "The plan step changed while its card was being reviewed."),
+    ("zh", "审阅任务卡期间，计划步骤已更改。"),
+])
+def test_plan_step_guard_withholds_the_reviewed_card(client, revit, reviewer_model, language, notice):
+    session = get_session_store().get_or_create()
+
+    def change_step(_):
+        session.plan.current.status = "skipped"
+        return json_turn(PASS)
+
+    reviewer_model.script("planner", tool_turn(("set_plan", {"steps": STEPS})), wall("wall"))
+    reviewer_model.script("reviewer", change_step)
+    response = client.post("/api/chat", headers={**HEADERS, "Accept-Language": language},
+                           json={"session_id": session.session_id, "message": BRIEF})
+    frames = sse(response.text)
+    assert events(frames, "error") == [{"detail": notice}] and not events(frames, "spec")
+    assert session.plan.current.id == "window" and session.spec is None
+    assert json.loads(session.history[-1]["content"])["error"] == "card_withheld"
 
 
 @pytest.mark.parametrize("language,label", [("en", "reviewer"), ("zh", "\u5ba1\u7a3f\u5458")])

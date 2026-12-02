@@ -124,7 +124,7 @@ def check_status(response: httpx.Response) -> None:
 def validate_event(event: dict) -> None:
     kind = event["type"]
     if kind in ("stage", "usage", "tool"):
-        if event.get("role") not in ("analyst", "planner", "supervisor"):
+        if event.get("role") not in ("analyst", "planner", "supervisor", "reviewer", "scout", "looker"):
             raise ValueError(f"Invalid role in {kind} event")
     if kind == "usage":
         for field in ("input", "output", "cache_read", "cache_write", "ms"):

@@ -613,7 +613,11 @@ def limit_advice(target: ModelTarget) -> str:
             f"entry with max_tokens in the host's models file.")
 
 
-class TurnBudgetError(LLMError):
+class TurnLimitError(LLMError):
+    """A budget or output limit with its designer-facing notice."""
+
+
+class TurnBudgetError(TurnLimitError):
     """The turn stopped before dispatching another model call."""
 
 
@@ -638,6 +642,7 @@ class Turn:
         self.headers = headers if headers is not None else {}
         self.designer_text = designer_text
         self.review_sent_back = False
+        self.card_withheld = False
         self.warned_missing_reviewer = False
         self.routing = roles.FALLBACK_ROUTING
         self.mode_sent = False
@@ -673,6 +678,9 @@ class Turn:
     def limit_state(self, role: str) -> str:
         """What the designer still has after a used-up limit, read from what this turn did: the last
         card it sent (ready to confirm or not), the run it reports; the page keeps both as they are."""
+        if self.card_withheld:
+            return ("规划员已提议任务卡，但审阅未完成，因此未显示该卡。" if self.session.chinese else
+                    "The planner proposed a card, but its review did not finish, so the card was not shown.")
         plan = self.session.plan
         if self.bridge and self.execution is not None and (
             self.session.pending_auto_receipt
@@ -748,6 +756,8 @@ class Turn:
         try:
             target = await resolve_entry(entry)
         except LLMError:
+            if role == roles.REVIEWER:
+                raise
             target = None
         if target and target.llm.configured:
             return target
@@ -954,21 +964,34 @@ class Turn:
                 yield self.next_step_question(prompt, chinese=session.chinese, allow_skip=True, workflow_plan=session.plan)
 
     async def review_card(self, outcome: ToolOutcome, out: LoopResult):
-        target = await resolve_model(roles.REVIEWER, self.headers)
-        if not target.llm.configured:
-            if not self.warned_missing_reviewer:
-                _log.warning("Harness profile %s: reviewer has no configured model; skipping review", self.mode)
-                self.warned_missing_reviewer = True
-            return
-        messages = [{"role": "system", "content": self.session.role_prompt(roles.REVIEWER, build_role_prompt)},
-                    {"role": "user", "content": roles.reviewer_message(self.designer_text, outcome.spec_event["spec"],
-                                                                       outcome.result["reconcile"])}]
-        yield self.stage(roles.REVIEWER, target.model, "start")
-        async for frame in self.run_role(REGISTRY[roles.REVIEWER], target, messages, out):
-            yield frame
+        stage_model = None
+        try:
+            target = await resolve_model(roles.REVIEWER, self.headers)
+            if not target.llm.configured:
+                if not self.warned_missing_reviewer:
+                    _log.warning("Harness profile %s: reviewer has no configured model; skipping review", self.mode)
+                    self.warned_missing_reviewer = True
+                return
+            plan = self.session.plan
+            brief = self.session.request_text if self.session.role_task else ""
+            if plan and plan.current:
+                brief = plan.original_request
+            messages = [{"role": "system", "content": self.session.role_prompt(roles.REVIEWER, build_role_prompt)},
+                        {"role": "user", "content": roles.reviewer_message(
+                            self.designer_text, outcome.spec_event["spec"], outcome.result["reconcile"],
+                            designer_request=brief)}]
+            stage_model = target.model
+            yield self.stage(roles.REVIEWER, stage_model, "start")
+            async for frame in self.run_role(REGISTRY[roles.REVIEWER], target, messages, out):
+                yield frame
+        except (TurnLimitError, OutputLimitError):
+            raise
+        except LLMError as exc:
+            _log.warning("Harness profile %s: reviewer unavailable (%s)", self.mode, type(exc).__name__)
         if out.parsed is None:
             out.parsed = roles.Review(roles.REVIEW_PASS, "")
-        yield self.stage(roles.REVIEWER, target.model, "end")
+        if stage_model is not None:
+            yield self.stage(roles.REVIEWER, stage_model, "end")
 
     async def loop(self, role: str, target: ModelTarget, messages: list[dict], tools: list[dict] | None, *,
                    max_rounds: int, stream: bool, keep: Callable[[dict], None] | None,
@@ -1025,7 +1048,7 @@ class Turn:
                     yield await self.usage(role, llm.model, this_round, stats, started)
                 if isinstance(exc, OutputLimitError):
                     # The turn ends with the designer's notice: no repair call, no fallback.
-                    raise LLMError(self.limit_notice(role, target, exc), status=exc.status) from None
+                    raise TurnLimitError(self.limit_notice(role, target, exc), status=exc.status) from None
                 raise
             yield await self.usage(role, llm.model, this_round, stats, started)
             content = "".join(parts)
@@ -1115,26 +1138,32 @@ class Turn:
                     closing["read"] = {"name": outcome.read_tool, "result": outcome.result}
                 if error is not None:
                     closing["error"] = error
-                yield self.tool_event(role, event_id, call.name, shown_args, "error" if error else "ok", **closing)
-                if outcome.image_event:
-                    reason = "context_disabled" if not get_settings().capture_context else "vision_unavailable" if not target.vision else None
-                    yield format_sse_event("view_image", {**outcome.image_event, "context_reason": reason})
+                tool_end = self.tool_event(role, event_id, call.name, shown_args, "error" if error else "ok", **closing)
                 review = None
                 if release:
                     plan = self.session.plan
                     step = plan.current if plan else None
                     reviewed = LoopResult()
+                    self.card_withheld = True
                     try:
+                        yield tool_end
                         async for frame in self.review_card(outcome, reviewed):
                             yield frame
                         if step and (plan.current is not step or plan.confirmed or plan.reporting):
-                            raise LLMError("The plan step changed while its card was being reviewed.")
+                            raise LLMError("审阅任务卡期间，计划步骤已更改。" if self.session.chinese else
+                                           "The plan step changed while its card was being reviewed.")
                     except BaseException:
-                        record_tool(reply)
+                        record_tool(tool_message(call, {
+                            "accepted": False, "error": "card_withheld",
+                            "message": "This card was not shown to the designer: its review did not finish. "
+                                       "Propose it again if it is still wanted.",
+                        }))
                         close_remaining(calls[index:])
                         raise
+                    self.card_withheld = False
                     review = reviewed.parsed
-                    if review and review.verdict == roles.REVIEW_REVISE and not self.review_sent_back:
+                    if (review and review.verdict == roles.REVIEW_REVISE and not self.review_sent_back
+                            and round_no + 1 < max_rounds):
                         self.review_sent_back = True
                         record_tool(reply)
                         close_remaining(calls[index:])
@@ -1149,6 +1178,11 @@ class Turn:
                         auto_card = False
                         break
                     release()
+                else:
+                    yield tool_end
+                if outcome.image_event:
+                    reason = "context_disabled" if not get_settings().capture_context else "vision_unavailable" if not target.vision else None
+                    yield format_sse_event("view_image", {**outcome.image_event, "context_reason": reason})
                 if outcome.plan_event is not None:
                     yield format_sse_event("plan", outcome.plan_event)
                 if review and (review.note or review.verdict == roles.REVIEW_REVISE):
@@ -1207,9 +1241,11 @@ class Turn:
         offered = spec.tools[route] if isinstance(spec.tools, Mapping) else spec.tools
         tools = roles.definitions(offered, TOOL_DEFINITIONS) if offered else None
         keep = self.session.add if spec.keeps_history else None
-        async for frame in self.loop(spec.name, target, messages, tools, max_rounds=spec.max_rounds,
-                                     stream=spec.stream, keep=keep, offered=offered or None, out=out):
-            yield frame
+        rounds = self.loop(spec.name, target, messages, tools, max_rounds=spec.max_rounds,
+                           stream=spec.stream, keep=keep, offered=offered or None, out=out)
+        async with aclosing(rounds):
+            async for frame in rounds:
+                yield frame
         if spec.output == "text":
             return
         assert spec.parse is not None
@@ -1242,8 +1278,9 @@ class Turn:
         if get_settings().roles_planner_tools == "all":
             route = roles.TOOL                    # the tool route offers the full planner tool list
         yield self.stage(roles.PLANNER, target.model, "start")
-        async for frame in self.run_role(REGISTRY[roles.PLANNER], target, messages, out, route=route):
-            yield frame
+        async with aclosing(self.run_role(REGISTRY[roles.PLANNER], target, messages, out, route=route)) as frames:
+            async for frame in frames:
+                yield frame
         yield self.stage(roles.PLANNER, target.model, "end")
 
 
@@ -1293,8 +1330,9 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
     run.add_designer_message(message)
     session.pending_verdict = None
     out = LoopResult()
-    async for frame in run.planner(targets[roles.PLANNER], routing.route, out):
-        yield frame
+    async with aclosing(run.planner(targets[roles.PLANNER], routing.route, out)) as frames:
+        async for frame in frames:
+            yield frame
     if task is not None:
         task.last = out.text
 
@@ -1371,42 +1409,45 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
             session.reported_evidence.add(evidence)
         session.pending_auto_receipt = None
         session.confirmed_spec = None
-    yield report
-    if verdict.verdict != roles.RETRY:
+    next_step = plan.current if step and verdict.verdict == roles.DONE else None
+    if verdict.verdict == roles.RETRY:
+        task.retries += 1
+        if step:
+            step.retries = task.retries
+        task.route = roles.TOOL
+        session.pending_verdict = None
+        session.add({"role": "user", "content": roles.retry_message(verdict, task.retries)})
+    else:
         session.pending_verdict = verdict.note()
         if verdict.verdict == roles.DONE:
             session.role_task = None
-            if step and plan.current:
+            if next_step:
                 session.pending_verdict = None
-                session.role_task = roles.RoleTask(route=roles.TOOL)
-                session.add_message("user", f"Continue the plan with step {plan.current.id} {roles.FROM_HOST}.")
-                out = LoopResult()
-                continuation = run.workflow_step() if plan.workflow else run.planner(targets[roles.PLANNER], roles.TOOL, out)
-                async for frame in continuation:
-                    yield frame
-                session.role_task.last = out.text
+                session.role_task = task = roles.RoleTask(route=roles.TOOL)
+                session.add_message("user", f"Continue the plan with step {next_step.id} {roles.FROM_HOST}.")
         else:
             task.last = reply
-            question = verdict.question or ("接下来要怎么做？" if chinese else "How would you like to proceed?")
-            completed = step and plan.workflow and step.status == "done"
-            yield run.next_step_question(question, chinese=chinese, allow_skip=bool(step and not completed),
-                                         workflow_plan=plan if step and plan.workflow else None)
+    yield report
+    if verdict.verdict == roles.ASK:
+        question = verdict.question or ("接下来要怎么做？" if chinese else "How would you like to proceed?")
+        completed = step and plan.workflow and step.status == "done"
+        yield run.next_step_question(question, chinese=chinese, allow_skip=bool(step and not completed),
+                                     workflow_plan=plan if step and plan.workflow else None)
         return
-    task.retries += 1
-    if step:
-        step.retries = task.retries
-    task.route = roles.TOOL
-    session.pending_verdict = None                # the planner gets this verdict now, as the retry
-    session.add({"role": "user", "content": roles.retry_message(verdict, task.retries)})
+    if verdict.verdict == roles.DONE and not next_step:
+        return
     out = LoopResult()
     if step and plan.workflow:
         continuation = run.workflow_step()
     else:
-        planner = await run.escalation_target(roles.PLANNER, targets[roles.PLANNER])
+        planner = targets[roles.PLANNER]
+        if verdict.verdict == roles.RETRY:
+            planner = await run.escalation_target(roles.PLANNER, planner)
         continuation = run.planner(planner, roles.TOOL, out)
-    async for frame in continuation:
-        yield frame
-    task.last = f"{reply}\n\n{out.text}".strip()
+    async with aclosing(continuation):
+        async for frame in continuation:
+            yield frame
+    task.last = f"{reply}\n\n{out.text}".strip() if verdict.verdict == roles.RETRY else out.text
 
 
 def has_host_marker(text: str) -> bool:
@@ -1831,8 +1872,10 @@ async def chat(req: ChatRequest, request: Request,
                         else execution_roles(run, targets, req.execution, scope,
                                              chinese=prefers_chinese(request.headers.get("accept-language", ""))))
             try:
-                async for frame in segments:
-                    yield frame
+                # Finish a withheld proposal's tool history before releasing the session lock.
+                async with aclosing(segments):
+                    async for frame in segments:
+                        yield frame
             except LLMError as exc:
                 for frame in run.close():
                     yield frame
