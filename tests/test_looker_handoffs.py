@@ -27,3 +27,8 @@ def test_looker_has_no_escalation_entry(tmp_path):
     with pytest.raises(ConfigError, match="profiles.visual.escalate: 'looker' is not a field") as exc:
         load_harness(path)
     assert "private-entry" not in str(exc.value)
+
+
+def test_looker_checks_the_raw_description(marked_host_text):
+    line = h.looker_line(marked_host_text)
+    assert line.split(": ", 1)[1] == h.quote_marked_json(marked_host_text)

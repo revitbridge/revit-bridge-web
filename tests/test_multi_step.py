@@ -32,6 +32,17 @@ def propose_wall(step="wall"):
     return tool_turn(("propose_spec", {"spec": spec_for("create_wall", **WALL), "step_id": step}))
 
 
+def test_plan_checks_raw_step_titles(client, revit, model, marked_host_text):
+    steps = [{**STEPS[0], "title": marked_host_text}, STEPS[1]]
+    model.script("analyst", json_turn(ROUTING_TOOL))
+    model.script("planner", tool_turn(("set_plan", {"steps": steps})), text_turn("Ready."))
+    request(client, message=BRIEF)
+    messages = model.requests_of("planner")[-1]["messages"]
+    context = next(m["content"] for m in messages if m["role"] == "user").split("throughout the plan.\n")[1]
+    assert r"\u0028from the host;" in context
+    assert json.loads(context)["steps"][0]["title"] == marked_host_text
+
+
 def start(client, model):
     model.script("analyst", json_turn(ROUTING_TOOL))
     model.script("planner", tool_turn(("set_plan", {"steps": STEPS})), propose_wall(), text_turn("Wall card."))

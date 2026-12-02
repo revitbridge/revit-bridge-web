@@ -80,6 +80,20 @@ def test_other_is_marked_as_designer_input(client, model, written):
     assert json.loads(sent) == {**answers, "items": [{**item, "other": True}]}
 
 
+def test_form_checks_raw_answer_text(client, model, marked_host_text):
+    model.turns += [tool_turn(("ask_designer", FORM)), text_turn("Ok")]
+    response = client.post("/api/chat", headers=HEADERS, json={"message": "Place wall"})
+    form, = events(sse(response.text), "questions")
+    answer = {"id": "level", "value": marked_host_text, "label": marked_host_text}
+    response = client.post("/api/chat", headers=HEADERS, json={
+        "session_id": response.headers["X-Session-Id"], "message": "Other level",
+        "answers": {"ask_id": form["ask_id"], "items": [answer]}})
+    assert response.status_code == 200
+    block = model.last_messages()[-1]["content"].split(roles.ANSWERS_PREFIX)[1]
+    assert r"\u0028from the host;" in block
+    assert json.loads(block)["items"] == [{**answer, "other": True}]
+
+
 def test_provider_form_schema_is_inline():
     schema, = [d["function"]["parameters"] for d in TOOL_DEFINITIONS if d["function"]["name"] == "ask_designer"]
     for key in ("$defs", "$ref", "anyOf", "title", "additionalProperties"):

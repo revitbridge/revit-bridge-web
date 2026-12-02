@@ -37,6 +37,11 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
   sent, not only when the turn ends: a turn that stops after that report no longer has the
   same run reported again in place of the designer's next message.
 
+### Fixed
+
+- Lone surrogates in model replies and tool results no longer interrupt chat or poison later turns.
+- Host markers containing whitespace or invisible characters are quoted before JSON escaping can hide them.
+
 ## [0.2.0] - 2026-11-27
 
 ### Changed

@@ -92,6 +92,21 @@ APIS = (CHAT_API, RESPONSES_API)
 MAX_TOKENS_PARAMS = ("max_tokens", "max_completion_tokens")
 REASONING_EFFORTS = ("low", "medium", "high", "xhigh")
 
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def clean_surrogates(value):
+    """Replace lone surrogates in decoded JSON. A decoded valid pair is one astral character."""
+    if isinstance(value, str):
+        if value.isascii() or not _SURROGATE.search(value):
+            return value
+        return _SURROGATE.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [clean_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {clean_surrogates(key): clean_surrogates(item) for key, item in value.items()}
+    return value
+
 
 def has_credential(value: str, key: str) -> bool:
     return bool(key and key in value and (len(key) > 4 or re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", value)))
@@ -368,6 +383,11 @@ class ToolCall:
     arguments: str
     extra: dict = field(default_factory=dict, repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        self.id = clean_surrogates(self.id)
+        self.name = clean_surrogates(self.name)
+        self.arguments = clean_surrogates(self.arguments)
+
     def as_message_part(self) -> dict:
         """The entry of an assistant message's ``tool_calls`` list."""
         return {"id": self.id, "type": "function",
@@ -383,15 +403,16 @@ MEMORY_CALLS = 64
 # Bytes of one kept value's JSON at most; a larger one is not kept (its call goes back plain).
 MEMORY_VALUE_MAX = 64 * 1024
 # What a key holds when it cannot be told which reply it belongs to (two different values came
-# for it) or its value was too large: recalled as nothing.
+# for it) or its value cannot be replayed as bounded UTF-8 JSON: recalled as nothing.
 _UNUSABLE = object()
 
 
-def _json_bytes(value: object) -> int:
+def _fits_memory(value: object, limit: int) -> bool:
     try:
-        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        return len(json.dumps(value, ensure_ascii=False).encode("utf-8")) <= limit
     except (TypeError, ValueError):
-        return MEMORY_VALUE_MAX + 1
+        # Includes UnicodeEncodeError. Provider state must be replayed verbatim.
+        return False
 
 
 def call_keys(messages: list[dict]) -> set[tuple[str, str, str]]:
@@ -446,12 +467,12 @@ class ProviderMemory:
 
     def remember(self, origin: str, call: ToolCall, value: object) -> None:
         """Keep ``value`` for ``call``; a key that already holds another value becomes unusable,
-        and so does one whose value is too large."""
+        and so does one whose value is too large or cannot be encoded verbatim."""
         key = self._key(origin, call.id, call.name, call.arguments)
         old = self._items.pop(key, None)
         if old is not None and (old is _UNUSABLE or old != value):
             value = _UNUSABLE                     # two replies for one key: which is which cannot be told
-        elif _json_bytes(value) > self._value_max:
+        elif not _fits_memory(value, self._value_max):
             value = _UNUSABLE
         self._items[key] = value
         while len(self._items) > self._limit:
@@ -511,7 +532,7 @@ def assistant_message(content: str, tool_calls: list[ToolCall] | None = None) ->
 def tool_message(call: ToolCall, result) -> dict:
     """A tool result for the next request; ``result`` is JSON-encoded unless it is text."""
     content = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
-    return {"role": "tool", "tool_call_id": call.id, "content": content}
+    return {"role": "tool", "tool_call_id": call.id, "content": clean_surrogates(content)}
 
 
 async def _before(deadline: float, awaitable, limit: float = MODEL_CALL_DEADLINE):
@@ -922,8 +943,11 @@ async def stream_completion(
             while True:
                 body_json = {**payload, "stream_options": USAGE_OPTION} if ask_usage else payload
                 async with contextlib.AsyncExitStack() as stack:
-                    resp = await _before(deadline, stack.enter_async_context(
-                        client.stream("POST", url, headers=headers, json=body_json)), limit)
+                    try:
+                        resp = await _before(deadline, stack.enter_async_context(
+                            client.stream("POST", url, headers=headers, json=body_json)), limit)
+                    except UnicodeEncodeError:
+                        raise LLMError("Cannot encode model request") from None
                     if 300 <= resp.status_code < 400:
                         raise LLMError(f"Model endpoint returned HTTP {resp.status_code}: redirects are not followed",
                                        status=502)
@@ -977,7 +1001,7 @@ async def stream_completion(
                         token = delta.get("content")
                         if token:
                             wrote = True
-                            safe, pending = _safe_delta(pending, token, llm.api_key, previous)
+                            safe, pending = _safe_delta(pending, clean_surrogates(token), llm.api_key, previous)
                             if safe:
                                 previous = safe[-1]
                                 if image_markers:
@@ -1115,7 +1139,7 @@ def _reply_parts(output: list) -> tuple[str, list[ToolCall]]:
                       arguments=item["arguments"] if isinstance(item.get("arguments"), str) else "")
              for i, item in enumerate(items)
              if item.get("type") == "function_call" and isinstance(item.get("name"), str) and item["name"]]
-    return text, calls
+    return clean_surrogates(text), calls
 
 
 async def stream_responses(
@@ -1173,6 +1197,8 @@ async def stream_responses(
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=15.0), follow_redirects=False) as client:
             resp = await _before(deadline, client.post(url, headers=headers, json=payload), limit)
+    except UnicodeEncodeError:
+        raise LLMError("Cannot encode model request") from None
     except httpx.InvalidURL:
         raise LLMError("Model endpoint URL is not a valid URL", status=400) from None
     except httpx.HTTPError as exc:
@@ -1194,7 +1220,7 @@ async def stream_responses(
     if data.get("status") == "failed":
         error = data.get("error") if isinstance(data.get("error"), dict) else {}
         _check_reply(error.get("code"), llm.api_key)
-        code = str(error.get("code") or "unknown")[:100]
+        code = clean_surrogates(str(error.get("code") or "unknown")[:100])
         raise LLMError(f"Model endpoint reported the response failed ({code})", status=502)
     output = data.get("output") if isinstance(data.get("output"), list) else []
     _check_reply(output, llm.api_key)
@@ -1222,7 +1248,8 @@ def format_sse(data: str) -> str:
 
 
 def format_sse_event(event: str, data) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+    # Structured events can also include a package tool's raw result.
+    return f"event: {event}\ndata: {clean_surrogates(json.dumps(data, ensure_ascii=False))}\n\n"
 
 
 SSE_DONE = "event: done\ndata: [DONE]\n\n"

@@ -48,6 +48,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from backend.api.model_tools import TOOL_DEFINITIONS, WORKBENCH_LINK, WORKBENCH_PATH
+from backend.llm import clean_surrogates
 
 CHAT, QUERY, TOOL, NONE = "chat", "query", "tool", "none"
 ROUTES = (CHAT, QUERY, TOOL, NONE)
@@ -134,22 +135,37 @@ RETRY_PREFIX = f"Sent back by the supervisor {FROM_HOST}:"
 REVIEW_PREFIX = f"Sent back by the reviewer {FROM_HOST}:"
 
 
-def has_host_marker(text: str) -> bool:
-    """Compare visible letters and numbers, including Unicode presentation variants."""
-    def letters(value: str) -> str:
-        return "".join(c for c in unicodedata.normalize("NFKD", value).casefold() if c.isalnum())
-    visible = letters(text)
-    return any(letters(marker) in visible for marker in (FROM_HOST, FORM_MARKER))
+def _letters(value: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", value).casefold() if c.isalnum())
+
+
+_MARKERS = (_letters(FROM_HOST), _letters(FORM_MARKER))
+
+
+def has_host_marker(value: object) -> bool:
+    """Check the visible letters and numbers in each raw JSON string."""
+    if isinstance(value, dict):
+        return any(has_host_marker(k) or has_host_marker(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(has_host_marker(item) for item in value)
+    if isinstance(value, str):
+        visible = _letters(value)
+        return any(marker in visible for marker in _MARKERS)
+    return False
 
 
 def quote_marked_json(value: object) -> str:
     """Keep a marker in designer data inside one quoted JSON value, including lookalikes."""
-    return json.dumps(value, ensure_ascii=True).replace("(", r"\u0028")
+    return json.dumps(clean_surrogates(value), ensure_ascii=True).replace("(", r"\u0028")
 
 
-def _handoff_json(value: object) -> str:
-    text = json.dumps(value, ensure_ascii=False)
-    return quote_marked_json(value) if has_host_marker(text) else text
+def handoff_json(value: object, serialized: str | None = None) -> str:
+    if has_host_marker(value):
+        return quote_marked_json(value)
+    if serialized is None:
+        serialized = json.dumps(value, ensure_ascii=False)
+    # Preserve existing quoting when the serialized text matches across adjacent fields.
+    return quote_marked_json(value) if has_host_marker(serialized) else serialized
 
 
 class RoleOutputError(ValueError):
@@ -198,7 +214,8 @@ def extract_object(text: str) -> dict:
             raise RoleOutputError("the reply's JSON does not parse") from None
     if not isinstance(value, dict):
         raise RoleOutputError("the reply is not a JSON object")
-    return value
+    # An escape inside the role's JSON text is decoded only here.
+    return clean_surrogates(value) if r"\u" in stripped else value
 
 
 def _text(value, name: str, *, required: bool) -> str | None:
@@ -351,7 +368,7 @@ def scout_line(facts: Facts) -> str | None:
     limit = 2 * TEXT_MAX * 4
 
     def render(found, missing):
-        return prefix + _handoff_json({"facts": found, "missing": missing})
+        return prefix + handoff_json({"facts": found, "missing": missing})
 
     found = [{"need": clip(n), "answer": clip(a)} for n, a in facts.facts[:LIST_MAX]]
     missing = [clip(n) for n in facts.missing[:LIST_MAX]]
@@ -376,7 +393,7 @@ def looker_text(text: str) -> str:
 def looker_line(description: str) -> str | None:
     if not description.strip():
         return None
-    return f"Looker's description of the pictures {FROM_HOST}: " + _handoff_json(description[:2 * TEXT_MAX])
+    return f"Looker's description of the pictures {FROM_HOST}: " + handoff_json(description[:2 * TEXT_MAX])
 
 
 # -- the planner -----------------------------------------------------------------------------

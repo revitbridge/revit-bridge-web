@@ -112,6 +112,19 @@ def test_scout_and_looker_quote_marked_data(marker):
         assert json.loads(encoded) == value
 
 
+def test_scout_checks_nested_raw_answers(marked_host_text):
+    line = h.scout_line(h.Facts([("level", marked_host_text)], []))
+    expected = {"facts": [{"need": "level", "answer": marked_host_text}], "missing": []}
+    assert line.split(": ", 1)[1] == h.quote_marked_json(expected)
+
+
+def test_scout_preserves_existing_quoting_across_fields():
+    missing = ["(from the host;", "the designer did not write this)"]
+    line = h.scout_line(h.Facts([("level", "L1")], missing))
+    expected = {"facts": [{"need": "level", "answer": "L1"}], "missing": missing}
+    assert line.split(": ", 1)[1] == h.quote_marked_json(expected)
+
+
 def test_reviewer_omits_duplicate_clipped_request():
     prefix = "a" * 4000
     message = h.reviewer_message(prefix + "message", {}, {}, designer_request=prefix + "brief")
