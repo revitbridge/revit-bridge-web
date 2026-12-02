@@ -78,6 +78,7 @@ import httpx
 import yaml
 
 from backend.config import ConfigError, WebSettings, get_settings
+from backend.harness.names import ALL_ROLES, ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, SUPERVISOR
 from backend.model_settings import ModelStore, Profile, StoreUnavailable, masked, read_profiles, store_exists
 from backend.llm import (
     APIS, BROWSER_KEYS_DISABLED, HEADER_BASE_URL, HEADER_KEY, HEADER_MODEL, MAX_TOKENS_PARAMS, REASONING_EFFORTS, RESPONSES_API, LLMError, LLMSettings,
@@ -87,10 +88,7 @@ from backend.llm import (
 
 _log = logging.getLogger("backend.models")
 
-ANALYST, PLANNER, SUPERVISOR = "analyst", "planner", "supervisor"
-ROLES = (ANALYST, PLANNER, SUPERVISOR)
-OPTIMIZER = "optimizer"
-ALL_ROLES = (*ROLES, OPTIMIZER)
+ROLES = CHAT_ROLES
 REQUIRED_FIELDS = ("base_url", "model", "api_key_env")
 OPTIONAL_FIELDS = ("max_tokens", "temperature", "api", "max_tokens_param", "reasoning_effort", "timeout_s", "vision")
 ENTRY_FIELDS = ", ".join(REQUIRED_FIELDS + OPTIONAL_FIELDS)
@@ -420,11 +418,11 @@ def parse_models(data, path: Path, *, allow_http: bool = False) -> ModelsFile:
         if "roles" not in data:
             problems.append("roles: missing (roles.planner is required)")
         elif not isinstance(named, dict):
-            problems.append("roles: must be a mapping of roles (analyst, planner, supervisor, optimizer) to entry names")
+            problems.append(f"roles: must be a mapping of roles ({', '.join(ALL_ROLES)}) to entry names")
         else:
             for role, target in named.items():
                 if role not in ALL_ROLES:
-                    problems.append(f"roles: {_shown(role)} is not a role (analyst, planner, supervisor, optimizer)")
+                    problems.append(f"roles: {_shown(role)} is not a role ({', '.join(ALL_ROLES)})")
                 elif not isinstance(target, str) or not isinstance(models, dict) or target not in models:
                     problems.append(f"roles.{role}: must name an entry under models")
                 else:
@@ -573,9 +571,10 @@ def has_entry(name: str | None, store: ModelStore, models: ModelsFile | None) ->
 
 
 def source_role(role: str, store: ModelStore, models: ModelsFile | None) -> str:
-    if (role == OPTIMIZER and not has_entry(store.selection.get(role), store, models)
+    inherited = INHERITS.get(role)
+    if (inherited is not None and not has_entry(store.selection.get(role), store, models)
             and not (models and role in models.roles)):
-        return PLANNER
+        return inherited
     return role
 
 
