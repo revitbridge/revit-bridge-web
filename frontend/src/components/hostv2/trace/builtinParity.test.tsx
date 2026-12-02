@@ -55,6 +55,27 @@ const streams = {
   ],
 } satisfies Record<string, (TraceEvent & { mode?: string })[]>
 
+// Built-in roles can change models between turns or make a repair call within a stage.
+const modelChanges = {
+  plannerA: [
+    { type: 'stage', role: 'planner', model: 'plan-a', status: 'start', mode: 'roles' },
+    { type: 'usage', role: 'planner', model: 'plan-a', round: 1, input: 100, output: 10, cache_read: 10, cache_write: null, ms: 0 },
+    { type: 'stage', role: 'planner', model: 'plan-a', status: 'end' },
+  ],
+  supervisorThenPlannerB: [
+    ...streams.supervisor,
+    { type: 'stage', role: 'planner', model: 'plan-b', status: 'start' },
+    { type: 'usage', role: 'planner', model: 'plan-b', round: 2, input: 200, output: 20, cache_read: 0, cache_write: null, ms: 0 },
+    { type: 'stage', role: 'planner', model: 'plan-b', status: 'end' },
+  ],
+  supervisorRepair: [
+    { type: 'stage', role: 'supervisor', model: 'supervisor-a', status: 'start', mode: 'roles' },
+    { type: 'usage', role: 'supervisor', model: 'supervisor-a', round: 1, input: 80, output: 12, cache_read: 20, cache_write: null, ms: 0 },
+    { type: 'usage', role: 'supervisor', model: 'repair', round: 2, input: 40, output: 6, cache_read: 10, cache_write: null, ms: 0 },
+    { type: 'stage', role: 'supervisor', model: 'supervisor-a', status: 'end' },
+  ],
+} satisfies Record<string, (TraceEvent & { mode?: string })[]>
+
 // Exact DOM text from rendering the same recordings with origin/main (174fea6).
 const countsHeader = 'Input | Cache read | Hit rate | Cache write | Output | Calls'
 const rolesHeader = 'Role | Input | Cache read | Hit rate | Cache write | Output | Calls'
@@ -164,6 +185,36 @@ const cases = [
     sessionRows: [
       countsHeader,
       '15,006 | 6,720 | 44.8% | - | 430 | 3',
+    ],
+  },
+  {
+    name: 'roles, planner changes models across turns', turns: [modelChanges.plannerA, modelChanges.supervisorThenPlannerB],
+    timeline: [
+      ['plannerplan-acomplete'],
+      ['supervisorfake-1complete', 'plannerplan-bcomplete'],
+    ],
+    summary: 'TokensThis turn: 1,200 in / 70 out (2 calls) | Session: 1,300 in / 80 out (3 calls)',
+    turnRows: [
+      rolesHeader,
+      'planner | 200 | 0 | 0.0% | - | 20 | 1',
+      'supervisor | 1,000 | 800 | 80.0% | - | 50 | 1',
+      'Total | 1,200 | 800 | 66.7% | - | 70 | 2',
+    ],
+    sessionRows: [
+      rolesHeader,
+      'planner | 300 | 10 | 3.3% | - | 30 | 2',
+      'supervisor | 1,000 | 800 | 80.0% | - | 50 | 1',
+      'Total | 1,300 | 810 | 62.3% | - | 80 | 3',
+    ],
+  },
+  {
+    name: 'roles, supervisor uses a second model for repair', turns: [modelChanges.supervisorRepair],
+    timeline: [['supervisorsupervisor-acomplete']],
+    summary: 'TokensThis turn: 120 in / 18 out (2 calls) | Session: 120 in / 18 out (2 calls)',
+    turnRows: [
+      rolesHeader,
+      'supervisor | 120 | 30 | 25.0% | - | 18 | 2',
+      'Total | 120 | 30 | 25.0% | - | 18 | 2',
     ],
   },
 ]

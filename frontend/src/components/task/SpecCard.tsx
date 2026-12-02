@@ -78,9 +78,6 @@ export default function SpecCard({ proposal, canConfirm, confirming, confirmErro
   const selection = proposal.assistantSelection
   const reference = proposal.selectionReference
   const review = proposal.review
-  const reviewText = review && (review.verdict === 'revise'
-    ? uiText("Reviewer's reservation: {0}", review.note)
-    : review.note && uiText('Reviewer: {0}', review.note))
 
   return (
     <section ref={card} className="card section spec-card" data-ready={ready} data-active-card={!archived}>
@@ -92,7 +89,7 @@ export default function SpecCard({ proposal, canConfirm, confirming, confirmErro
         </span>
       </div>
 
-      {review && reviewText && <ReviewNote kind={review.verdict} text={reviewText} />}
+      {review && (review.verdict === 'revise' || review.note) && <ReviewNote kind={review.verdict} text={review.note} />}
       <p className="section-copy small" style={{ margin: 0 }}>
         {spec.action.kind === 'run_tool'
           ? <>{uiText("Pack")} <code>{spec.action.tool}</code> (run_tool)</>

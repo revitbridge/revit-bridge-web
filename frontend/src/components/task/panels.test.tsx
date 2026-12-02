@@ -105,16 +105,21 @@ describe('card reviews in the reply', () => {
     const html = kind === 'returned' ? renderToStaticMarkup(<ChatPanel title="Chat" transcript={state.bridge} />)
       : render(state.proposal!, canConfirm(state))
     const notice = JSDOM.fragment(html).querySelector(`.card-review.is-${kind}`)!
-    if (kind === 'returned') expect(notice.getAttribute('role')).toBe('status')
     const details = notice.querySelector('details')!
     const summary = details.querySelector('summary')!
     const prefix = { pass: 'Reviewer: ', revise: "Reviewer's reservation: ", returned: 'The reviewer sent the card back to the planner: ' }[kind]
-    expect(summary.textContent).toBe(prefix + firstLine)
-    expect(summary.title).toBe(prefix + note)
+    const teaser = Array.from(note).slice(0, 120).join('') + '...'
+    // The live region holds only the teaser and sits beside the disclosure, never around it.
+    const status = notice.querySelector('[role=status]')
+    expect(notice.getAttribute('role')).toBeNull()
+    expect(status?.textContent ?? null).toBe(kind === 'returned' ? prefix + teaser : null)
+    expect(status?.contains(details) ?? false).toBe(false)
+    expect(summary.textContent).toBe(prefix + teaser)
+    expect(summary.hasAttribute('title')).toBe(false)
     expect(details.open).toBe(false)
     summary.click()
     expect(details.open).toBe(true)
-    expect(details.querySelector('p')?.textContent).toBe(prefix + note)
+    expect(details.querySelector('p')?.textContent).toBe(note)
     expect(details.querySelector('b')).toBeNull()
   })
 

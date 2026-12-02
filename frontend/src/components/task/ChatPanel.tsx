@@ -102,11 +102,10 @@ function SentMentions({ mentions }: { mentions: SentMention[] }) {
 function ReplyText({ message, cards }: { message: ChatMessage; cards?: ReactNode[] }) {
   const returned = message.reviewReturn
   if (returned) {
-    const notice = uiText('The reviewer sent the card back to the planner: {0}', returned.note)
     return <>
       <div className="markdown-body"><Markdown>{message.content.slice(0, returned.textOffset)}</Markdown></div>
       {cards?.slice(0, returned.cardsBefore)}
-      <ReviewNote kind="returned" text={notice} />
+      <ReviewNote kind="returned" text={returned.note} />
       <div className="markdown-body"><Markdown>{message.content.slice(returned.textOffset)}</Markdown></div>
     </>
   }

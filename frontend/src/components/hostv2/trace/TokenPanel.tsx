@@ -23,7 +23,10 @@ function UsageRow({ total, role, model }: { total: UsageTotal; role?: Role | 'To
   )
 }
 
-function RoleRows({ role, events }: { role: Role; events: UsageEvent[] }) {
+function RoleRows({ role, events, splitByModel }: { role: Role; events: UsageEvent[]; splitByModel: boolean }) {
+  if (!events.length) return null
+  if (!splitByModel) return <UsageRow role={role} total={sumUsage(events)} />
+
   const byModel = new Map<string, UsageEvent[]>()
   for (const event of events) {
     const group = byModel.get(event.model)
@@ -38,6 +41,7 @@ function RoleRows({ role, events }: { role: Role; events: UsageEvent[] }) {
 function UsageColumn({ title, events }: { title: string; events: UsageEvent[] }) {
   const total = sumUsage(events)
   const showRole = events.some(event => event.role !== 'planner')
+  const splitByModel = events.some(event => EXTRA_ROLES.some(role => role === event.role))
   return (
     <section className="hostv2-token-column" aria-label={title}>
       <h3>{title}</h3>
@@ -54,7 +58,7 @@ function UsageColumn({ title, events }: { title: string; events: UsageEvent[] })
         </tr></thead>
         <tbody>
           {showRole && roles.map(role => (
-            <RoleRows key={role} role={role} events={events.filter(event => event.role === role)} />
+            <RoleRows key={role} role={role} events={events.filter(event => event.role === role)} splitByModel={splitByModel} />
           ))}
           <UsageRow total={total} role={showRole ? 'Total' : undefined} />
         </tbody>
