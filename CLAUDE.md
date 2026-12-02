@@ -103,6 +103,8 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   reviewer and its requested fix back. `Turn.review_card` nests its stage inside the planner's.
   `Turn.scout` runs between the analyst and planner in profiles that enable it. Its hand-offs
   are `scout_message`, `parse_scout` and `scout_line`.
+  `Turn.looker` describes visible pictures before a text-only planner. Its hand-offs
+  are `looker_text` and `looker_line`.
   `profiles.py` reads `harness.yml`, defines the built-in and file profiles, and publishes the
   profile catalogue in `/config.json` under `features.harness`. `backend/config_file.py` reads
   deployment YAML for both the harness and models files.
@@ -137,7 +139,7 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
 - Every role gets its normal target from `models_file.resolve(role, headers)`. A page selection chooses the
   entry's endpoint, model, key and provider options ahead of the deployment defaults, saved groups
   and browser headers. A file entry wins a duplicate name. Without a selection or file mapping,
-  the optimizer and reviewer inherit the planner's resolution and the scout inherits the analyst's.
+  the optimizer, reviewer and looker inherit the planner's resolution and the scout inherits the analyst's.
 - Read `HARNESS_FILE` (default `DATA_DIR/harness.yml`) once at startup. A missing default file
   leaves the built-ins in effect. A missing explicit file, aliases, duplicate keys, unknown fields,
   invalid values and enabling an unimplemented role refuse startup. Diagnostics identify the
@@ -158,6 +160,8 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   Reviewer prompts, replies and repairs stay outside the session history.
 - For a parsed analyst route requesting facts for the planner, the scout may use only
   `get_project_snapshot` and `query`, and its transcript stays outside session history and provider memory.
+- The looker has one tool-free call. Keep its pictures out of session history and provider memory.
+  Store its quoted description in the planner's user message and replay that message verbatim.
 - `Turn.loop` checks the profile budget immediately before dispatch. The round counter and
   monotonic time from turn creation cover all roles, repairs, and auto-run reports in one SSE
   stream. A reached limit closes the stage and emits the localized error with the retained state.
@@ -242,7 +246,7 @@ document, selection stamp and assistant-write provenance before recording picks.
 The watch and cancel endpoints continue to accept the earlier requests.
 
 Capture bytes live in the session's bounded in-memory capture store. The
-`view_image` event carries them to the page. Planner-only context frames are
+`view_image` event carries them to the page. Direct planner context frames are
 anchored after existing messages. Never put image data into session history,
 provider state, the ledger, usage or logs. The `capture_context` event describes
 delivery. The `missing_tool` event contains navigation choices and the original

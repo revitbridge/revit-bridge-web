@@ -8,7 +8,7 @@ from backend.harness.spec import REGISTRY
 
 def test_registry_names_are_accepted_by_the_models_file(tmp_path):
     assert tuple(REGISTRY) == names.ALL_ROLES == models_file.ALL_ROLES == (
-        "analyst", "planner", "supervisor", "optimizer", "reviewer", "scout")
+        "analyst", "planner", "supervisor", "optimizer", "reviewer", "scout", "looker")
     assert tuple(spec.name for spec in REGISTRY.values()) == tuple(REGISTRY)
     assert names.CHAT_ROLES == models_file.ROLES == roles.ROLES == ("analyst", "planner", "supervisor")
     assert tuple(spec.name for spec in REGISTRY.values()
@@ -40,4 +40,5 @@ def test_registry_tools_match_the_chat_routes():
         "optimizer": (),
         "reviewer": (),
         "scout": roles.SCOUT_TOOLS,
+        "looker": (),
     }

@@ -30,12 +30,13 @@
 #                      carried (encrypted) from one call of a turn to the next
 #   timeout_s          seconds one read may wait, 10 to 900 (default 300); a slow thinking
 #                      model, or a long responses call, may need more
+#   vision             true enables capture pictures for a planner or looker (default false)
 #
 # Nothing else is accepted: api_key, key, token, extra_headers or any other field
 # refuses the start, and so do YAML aliases (*name).
 #
-# Roles: analyst, planner (required), supervisor, optimizer, reviewer and scout.
-# The analyst and supervisor default to the planner's entry. The optimizer and reviewer
+# Roles: analyst, planner (required), supervisor, optimizer, reviewer, scout and looker.
+# The analyst and supervisor default to the planner's entry. The optimizer, reviewer and looker
 # inherit the planner's model and the scout inherits the analyst's unless selected or mapped.
 # Several roles may name one entry. The analyst runs only in the chat
 # mode that has it (roles_analyst: ROLES_ANALYST=on, or a request's mode); the default

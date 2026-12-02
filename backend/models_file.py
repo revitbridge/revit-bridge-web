@@ -27,7 +27,7 @@ before applying any deployment defaults. With no valid selection the following r
   ``max_tokens``, ``temperature`` and the provider options below. Any other field is
   refused - ``api_key``, ``key``, ``token``, ``extra_headers`` included: keys never go in
   this file. Only ``planner`` is required. The analyst and supervisor default to its file entry.
-  Without their own selection or mapping the optimizer and reviewer inherit the planner's
+  Without their own selection or mapping the optimizer, reviewer and looker inherit the planner's
   effective model, and the scout inherits the analyst's.
   YAML aliases and a key given twice in one mapping are refused.
 - **Keys are read at call time**: ``api_key_env`` is looked up in the environment on

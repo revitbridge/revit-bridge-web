@@ -98,7 +98,7 @@
         },
         "responses": {
           "200": {
-            "description": "SSE conversation. The questions event carries ask_id and 1-4 questions with id, text, options, allow_other and multiple. A workflow Run form includes workflow_preview with summary and ordered steps (title, tool). Reply with a message and optional answers. The plan event carries plan_id and steps with id, title, status and optional evidence_id. A saved workflow adds its name as plan.workflow. The host builds its next spec from recorded results. A spec using an assistant-set selection includes assistant_selection with tool, count and a bounded list of ids. A card targeting a large current selection includes selection_reference with its count, categories, stamp and document_id. The mentions event reports omitted automatic picks by reason in current_selection.omitted. ask_selection starts a selection watch in the active page. Reply with selection_answer and mentions. view_image carries the capture_id, PNG, view name and dimensions. capture_context reports per-image visibility; image_notice explains disabled image input. missing_tool offers local navigation choices. A new planner stage can propose the next step in the same stream.",
+            "description": "SSE conversation. The questions event carries ask_id and 1-4 questions with id, text, options, allow_other and multiple. A workflow Run form includes workflow_preview with summary and ordered steps (title, tool). Reply with a message and optional answers. The plan event carries plan_id and steps with id, title, status and optional evidence_id. A saved workflow adds its name as plan.workflow. The host builds its next spec from recorded results. A spec using an assistant-set selection includes assistant_selection with tool, count and a bounded list of ids. A card targeting a large current selection includes selection_reference with its count, categories, stamp and document_id. The mentions event reports omitted automatic picks by reason in current_selection.omitted. ask_selection starts a selection watch in the active page. Reply with selection_answer and mentions. view_image carries the capture_id, PNG, view name and dimensions. capture_context reports per-image delivery, including described when the looker supplied text for the planner. image_notice explains disabled image input. missing_tool offers local navigation choices. A new planner stage can propose the next step in the same stream.",
             "content": {
               "text/event-stream": {}
             }
@@ -5575,7 +5575,7 @@
           "strokes"
         ],
         "title": "ChatSketch",
-        "description": "Lines the designer drew on a view capture from ``POST /api/v1/bridge/sketch/capture``. The\nhost converts the strokes to model coordinates with the frame it kept for that capture and\nappends them to the message as text; ``image`` (the capture with the lines drawn on it, a PNG\nof the capture's size) is shown to a planner that takes images, and to nothing else."
+        "description": "Lines the designer drew on a view capture from ``POST /api/v1/bridge/sketch/capture``. The\nhost converts the strokes to model coordinates with the frame it kept for that capture and\nappends them to the message as text; ``image`` (the capture with the lines drawn on it, a PNG\nof the capture's size) can go to a vision-enabled planner or the profile's looker."
       },
       "CheckCodeRequest": {
         "properties": {
@@ -6179,7 +6179,8 @@
                 "supervisor",
                 "optimizer",
                 "reviewer",
-                "scout"
+                "scout",
+                "looker"
               ]
             },
             "type": "object",
@@ -6683,7 +6684,8 @@
               "supervisor",
               "optimizer",
               "reviewer",
-              "scout"
+              "scout",
+              "looker"
             ],
             "title": "Role"
           },

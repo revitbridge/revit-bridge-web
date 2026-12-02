@@ -43,6 +43,7 @@ validator's verdict all come from the package; this module only moves them.
 from __future__ import annotations
 
 import json
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -131,6 +132,24 @@ ROUTING_PREFIX = f"Analyst's routing {FROM_HOST}:"
 VERDICT_PREFIX = f"Supervisor's verdict on the last execution {FROM_HOST}:"
 RETRY_PREFIX = f"Sent back by the supervisor {FROM_HOST}:"
 REVIEW_PREFIX = f"Sent back by the reviewer {FROM_HOST}:"
+
+
+def has_host_marker(text: str) -> bool:
+    """Compare visible letters and numbers, including Unicode presentation variants."""
+    def letters(value: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFKD", value).casefold() if c.isalnum())
+    visible = letters(text)
+    return any(letters(marker) in visible for marker in (FROM_HOST, FORM_MARKER))
+
+
+def quote_marked_json(value: object) -> str:
+    """Keep a marker in designer data inside one quoted JSON value, including lookalikes."""
+    return json.dumps(value, ensure_ascii=True).replace("(", r"\u0028")
+
+
+def _handoff_json(value: object) -> str:
+    text = json.dumps(value, ensure_ascii=False)
+    return quote_marked_json(value) if has_host_marker(text) else text
 
 
 class RoleOutputError(ValueError):
@@ -275,6 +294,24 @@ class Facts:
     missing: list[str]
 
 
+_SCOUT_HEAD = f"Facts to find {FROM_HOST}:\n"
+_DIGEST_LABEL = "\n\nDigest of the open model:\n"
+_DESIGNER_LABEL = "\n\nDesigner's message:\n"
+
+
+def _scout_needs(needs: Iterable[str]) -> tuple[str, list[str]]:
+    requested = list(needs)
+    room = MESSAGE_KEEP - len(_SCOUT_HEAD + _DIGEST_LABEL + _DESIGNER_LABEL)
+    count = min(LIST_MAX, len(requested))
+    while True:
+        shown = clip_list(requested, count)
+        encoded = json.dumps({"facts_needed": shown}, ensure_ascii=False)
+        if len(encoded) <= room:
+            # The existing "(+N more)" display note is never a need to answer.
+            return encoded, shown[:count]
+        count -= 1  # Escaped control characters can exhaust the whole message budget.
+
+
 def parse_scout(text: str, *, needs: Iterable[str]) -> Facts:
     """Validate the whole reply and collect answers in the analyst's requested order."""
     data = extract_object(text)
@@ -285,7 +322,8 @@ def parse_scout(text: str, *, needs: Iterable[str]) -> Facts:
         raise RoleOutputError("missing is not a list of text")
     # The first nonempty answer wins. Any requested need without an answer is missing,
     # including needs omitted by the model or explicitly marked missing.
-    answers: dict[str, str | None] = dict.fromkeys(need.strip() for need in needs)
+    _, shown = _scout_needs(needs)
+    answers: dict[str, str | None] = dict.fromkeys(need.strip() for need in shown)
     for fact in facts:
         if not isinstance(fact, dict) or not all(isinstance(fact.get(key), str) for key in ("need", "answer")):
             raise RoleOutputError("each fact must have a text need and answer")
@@ -298,43 +336,53 @@ def parse_scout(text: str, *, needs: Iterable[str]) -> Facts:
 
 def scout_message(needs: Iterable[str], digest: str, text: str) -> str:
     """Reserve room for the routing's needs, then the digest, then the designer's text."""
-    digest_label = "\n\nDigest of the open model:\n"
-    designer_label = "\n\nDesigner's message:\n"
-    requested = list(needs)
-    count = LIST_MAX
-    while True:
-        needed = json.dumps({"facts_needed": clip_list(requested, count)}, ensure_ascii=False)
-        head = f"Facts to find {FROM_HOST}:\n{needed}{digest_label}"
-        room = MESSAGE_KEEP - len(head) - len(designer_label)
-        if room >= 0:
-            break
-        # JSON escaping alone can take the needs over the whole message limit.
-        count -= 1
+    needed, _ = _scout_needs(needs)
+    head = _SCOUT_HEAD + needed + _DIGEST_LABEL
+    room = MESSAGE_KEEP - len(head) - len(_DESIGNER_LABEL)
     digest = digest[:room]
-    return head + digest + designer_label + text[:min(4000, room - len(digest))]
+    return head + digest + _DESIGNER_LABEL + text[:min(4000, room - len(digest))]
 
 
 def scout_line(facts: Facts) -> str | None:
-    """Keep a prefix of answers and report every omitted answer's need as missing."""
+    """Keep answers in order, spending any remaining space on unanswered needs."""
     if not facts.facts:
         return None
     prefix = f"Scout's facts {FROM_HOST}: "
     limit = 2 * TEXT_MAX * 4
+
+    def render(found, missing):
+        return prefix + _handoff_json({"facts": found, "missing": missing})
+
     found = [{"need": clip(n), "answer": clip(a)} for n, a in facts.facts[:LIST_MAX]]
-    missing = [clip(n) for n in facts.missing]
-    dropped = [clip(n) for n, _ in facts.facts[LIST_MAX:]]
+    missing = [clip(n) for n in facts.missing[:LIST_MAX]]
 
     while found:
-        line = prefix + json.dumps({"facts": found, "missing": missing + dropped}, ensure_ascii=False)
+        line = render(found, missing)
         if len(line) <= limit:
             return line
-        dropped.insert(0, found.pop()["need"])
+        if missing:
+            missing.pop()
+        elif len(render(found[:1], [])) > limit:
+            found.pop(0)  # Even alone, this escaped fact cannot fit.
+        else:
+            found.pop()
     return None
+
+
+def looker_text(text: str) -> str:
+    return f"Pictures to describe {FROM_HOST}.\n\n{text[:4000]}"
+
+
+def looker_line(description: str) -> str | None:
+    if not description.strip():
+        return None
+    return f"Looker's description of the pictures {FROM_HOST}: " + _handoff_json(description[:2 * TEXT_MAX])
 
 
 # -- the planner -----------------------------------------------------------------------------
 
-def planner_message(text: str, routing: Routing, verdict_note: dict | None = None, *, scout: str | None = None) -> str:
+def planner_message(text: str, routing: Routing, verdict_note: dict | None = None, *,
+                    scout: str | None = None, looker: str | None = None) -> str:
     """The planner's user message of a turn: the designer's message (with the selections
     block), the last execution's verdict when the planner has not seen it yet, then the
     analyst's routing - one JSON line each, every field cut to its cap."""
@@ -344,6 +392,8 @@ def planner_message(text: str, routing: Routing, verdict_note: dict | None = Non
     parts.append(f"{ROUTING_PREFIX} {json.dumps(routing.handoff(), ensure_ascii=False)}")
     if scout is not None:
         parts.append(scout)
+    if looker is not None:
+        parts.append(looker)
     return "\n\n".join(parts)
 
 
