@@ -29,6 +29,10 @@ profiles:
   #   base: roles
   #   roles: {reviewer: on}
   #   escalate: {reviewer: strong, planner: strong}
+  # researched:
+  #   base: roles_analyst
+  #   roles: {scout: on}
+  #   escalate: {scout: strong}  # Only the JSON repair uses this entry.
 
 # Uncomment to run this profile for auto, including cloud visitors.
 # default: measured

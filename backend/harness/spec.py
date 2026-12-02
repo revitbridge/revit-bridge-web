@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from backend.harness import handoffs
-from backend.harness.names import ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, REVIEWER, SUPERVISOR
+from backend.harness.names import ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, REVIEWER, SCOUT, SUPERVISOR
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,8 @@ REGISTRY = {spec.name: spec for spec in (
              max_rounds=0, stream=False, keeps_history=False, inherits=INHERITS.get(OPTIMIZER)),
     RoleSpec(REVIEWER, package_role=REVIEWER, host_lines=(), tools=(), output="json", parse=handoffs.parse_review,
              max_rounds=0, stream=False, keeps_history=False, inherits=INHERITS[REVIEWER]),
+    RoleSpec(SCOUT, package_role=SCOUT, host_lines=(), tools=handoffs.SCOUT_TOOLS, output="json",
+             parse=handoffs.parse_scout, max_rounds=4, stream=False, keeps_history=False, inherits=INHERITS[SCOUT]),
 )}
 
 ROLES = CHAT_ROLES

@@ -35,14 +35,14 @@ def test_health_and_config_json(make_client, env):
             "authoring": False,
             "chatModes": ["auto"],
             "chatModeDefault": "single",
-            "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer", "reviewer"]},
+            "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer", "reviewer", "scout"]},
             # kept until the connect page of 7.3 reads maxDevices
             "slotTokenRequired": False,
             "maxSlots": 3,
             # each role's model name: LLM_MODEL (unset here) without a models file
-            "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None},
+            "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None, "scout": None},
             "modelLibrary": [],
-            "modelSelection": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None},
+            "modelSelection": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None, "scout": None},
             "modelsFile": False,
         },
     }

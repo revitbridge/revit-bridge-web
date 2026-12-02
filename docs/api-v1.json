@@ -6178,7 +6178,8 @@
                 "planner",
                 "supervisor",
                 "optimizer",
-                "reviewer"
+                "reviewer",
+                "scout"
               ]
             },
             "type": "object",
@@ -6681,7 +6682,8 @@
               "planner",
               "supervisor",
               "optimizer",
-              "reviewer"
+              "reviewer",
+              "scout"
             ],
             "title": "Role"
           },

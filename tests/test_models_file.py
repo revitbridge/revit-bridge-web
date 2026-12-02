@@ -215,7 +215,7 @@ def test_a_mixed_file_is_read_and_the_planner_runs_on_its_entry(revit, make_clie
 
     features = client.get("/config.json").json()["features"]
     assert features["models"] == {"analyst": "small-model", "planner": "main-model", "supervisor": "small-model",
-                                  "optimizer": "main-model", "reviewer": "main-model"}   # no mapping: the planner's
+                                  "optimizer": "main-model", "reviewer": "main-model", "scout": "small-model"}
     assert features["modelsFile"] is True and features["serverModel"] is True
 
     recorder.model.turns += [tool_turn(("query", {"kind": "levels"}), usage=USAGE_SHAPES["openai"][0]),
@@ -325,7 +325,7 @@ def test_without_a_file_every_role_is_the_environment_and_the_headers(env):
             "https://srv.example/v1", "srv-model", ENV_KEY, None)
         assert target.options == {}
     with pytest.raises(ValueError):
-        resolve_now("scout", {}, settings=settings, models=None)
+        resolve_now("looker", {}, settings=settings, models=None)
 
 
 # -- the key is read at call time ------------------------------------------------------------------
@@ -376,7 +376,7 @@ REFUSED = [
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\nroles: {analyst: main}\n",
      "roles.planner: missing"),
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\n"
-     "roles: {planner: main, scout: main}\n", "roles: 'scout' is not a role"),
+     "roles: {planner: main, looker: main}\n", "roles: 'looker' is not a role"),
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\n"
      "roles: {planner: main, analyst: nowhere}\n", "roles.analyst: must name an entry under models"),
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\nroles: {planner: main}\n"
