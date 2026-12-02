@@ -28,7 +28,7 @@ before applying any deployment defaults. With no valid selection the following r
   refused - ``api_key``, ``key``, ``token``, ``extra_headers`` included: keys never go in
   this file. Roles include
   ``analyst``, ``planner`` (required) and ``supervisor``; a role left out uses the
-  planner's entry. The optional optimizer inherits the planner unless mapped; several roles may name one entry (that is "one model for all").
+  planner's entry. The optimizer and reviewer inherit the planner unless mapped. Several roles may name one entry.
   YAML aliases and a key given twice in one mapping are refused.
 - **Keys are read at call time**: ``api_key_env`` is looked up in the environment on
   every ``resolve``. A variable that is not set is no startup error (the browser may

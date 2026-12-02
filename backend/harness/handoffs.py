@@ -1,4 +1,4 @@
-"""The chat's three roles: who sees what, which tools each may call, and the hand-offs.
+"""The chat roles, their tools and their hand-offs.
 
 The host loop of ``backend.api.chat`` runs one user message in up to two role
 segments and one execution report in up to two:
@@ -23,6 +23,8 @@ segments and one execution report in up to two:
   (``supervisor_message``) - not the planner's transcript. It answers ONE JSON object
   ``{verdict, report, fix?, question?}`` (``parse_verdict``); the host holds it to the
   package's verdict (``enforce``, on the raw result).
+- **reviewer** reads one ready planner card in profiles that enable it. Its
+  JSON verdict can return the card to the planner once per request.
 
 A role's output that is not that JSON gets one repair call (``REPAIR_INSTRUCTION``);
 after that the host falls back (``FALLBACK_ROUTING``: route ``tool`` with the whole
@@ -49,6 +51,7 @@ ROUTES = (CHAT, QUERY, TOOL, NONE)
 ANSWERED_BY_ANALYST = (CHAT, NONE)          # the host shows the analyst's note; no planner
 DONE, RETRY, ASK = "done", "retry", "ask"
 VERDICTS = (DONE, RETRY, ASK)
+REVIEW_PASS, REVIEW_REVISE = "pass", "revise"
 
 MAX_RETRIES = 2                 # a task goes back to the planner at most this often
 SUPERVISOR_TOOL_ROUNDS = 2      # query rounds of the supervisor before it must answer
@@ -124,6 +127,7 @@ SUPERVISOR_PREFIX = f"Execution to report {FROM_HOST}:"
 ROUTING_PREFIX = f"Analyst's routing {FROM_HOST}:"
 VERDICT_PREFIX = f"Supervisor's verdict on the last execution {FROM_HOST}:"
 RETRY_PREFIX = f"Sent back by the supervisor {FROM_HOST}:"
+REVIEW_PREFIX = f"Sent back by the reviewer {FROM_HOST}:"
 
 
 class RoleOutputError(ValueError):
@@ -279,6 +283,89 @@ def retry_message(verdict: Verdict, retry: int) -> str:
     note = {"verdict": RETRY, "report": clip(verdict.report), "fix": clip(verdict.fix or ""), "retry": retry,
             "retries_left": MAX_RETRIES - retry}
     return f"{RETRY_PREFIX} {json.dumps(note, ensure_ascii=False)}"
+
+
+# -- the reviewer ----------------------------------------------------------------------------
+
+@dataclass
+class Review:
+    verdict: str
+    note: str
+    fix: str | None = None
+
+
+def parse_review(text: str) -> Review:
+    data = extract_object(text)
+    verdict = data.get("verdict")
+    if verdict not in (REVIEW_PASS, REVIEW_REVISE):
+        raise RoleOutputError("verdict is not pass or revise")
+    if not isinstance(data.get("note"), str):
+        raise RoleOutputError("note is not text")
+    revise = verdict == REVIEW_REVISE
+    note = _text(data["note"], "note", required=revise) or ""
+    fix = _text(data.get("fix"), "fix", required=True) if revise else None
+    return Review(verdict, note, fix)
+
+
+def review_note(review: Review) -> dict:
+    return {"verdict": REVIEW_REVISE, "note": clip(review.note), "fix": clip(review.fix or "")}
+
+
+def _reconcile_summary(value, items: int):
+    if isinstance(value, str):
+        return clip(value)
+    if isinstance(value, list):
+        shown = [_reconcile_summary(item, items) for item in value[:items]]
+        if len(value) > items:
+            shown.append(f"(+{len(value) - items} more)")
+        return shown
+    if isinstance(value, dict):
+        return {key: _reconcile_summary(item, items) for key, item in value.items()}
+    return value
+
+
+def reviewer_message(text: str, spec: dict, reconcile: dict) -> str:
+    prefix = f"Spec to review {FROM_HOST}:\n"
+    payload = {"designer_message": text[:4000], "proposed_spec": spec,
+               "reconcile": _reconcile_summary(reconcile, LIST_MAX)}
+
+    def render():
+        return prefix + json.dumps(payload, ensure_ascii=False)
+
+    # Reserve the designer's words and reconcile first. Account for JSON
+    # escaping even when the designer's message consists of control characters.
+    message = render()
+    if len(message) <= MESSAGE_KEEP:
+        return message
+    payload["proposed_spec"] = ""
+    items = LIST_MAX
+    while len(render()) > MESSAGE_KEEP - 64 and items:
+        items //= 2
+        payload["reconcile"] = _reconcile_summary(reconcile, items)
+    while len(render()) > MESSAGE_KEEP - 64 and payload["designer_message"]:
+        words = payload["designer_message"]
+        payload["designer_message"] = words[:len(words) // 2]
+    if len(render()) > MESSAGE_KEEP - 64:
+        # Keep fields that fit if the report has many large top-level values.
+        summary, payload["reconcile"] = payload["reconcile"], {}
+        remaining = MESSAGE_KEEP - 64 - len(render())
+        for key, value in summary.items():
+            size = len(json.dumps({key: value}, ensure_ascii=False))
+            if size <= remaining:
+                payload["reconcile"][key] = value
+                remaining -= size
+    room = MESSAGE_KEEP - len(render())
+    # After compacting a large report the spec may fit as an object after all.
+    source = json.dumps(spec, ensure_ascii=False)
+    if len(source) <= room + 2:  # The placeholder is an empty JSON string.
+        payload["proposed_spec"] = spec
+        return render()
+    keep = max(0, room - 40)
+    payload["proposed_spec"] = clip(source, keep)
+    while len(message := render()) > MESSAGE_KEEP:
+        keep //= 2
+        payload["proposed_spec"] = clip(source, keep)
+    return message
 
 
 # -- the supervisor --------------------------------------------------------------------------

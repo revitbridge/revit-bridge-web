@@ -79,11 +79,12 @@ def _profile(name: str, prefix: str, raw, problems: list[str]) -> HarnessProfile
             if role not in IMPLEMENTED_EXTRA_ROLES:
                 problems.append(f"{path}: this version does not run that role yet")
 
-    entries = _mapping(data.get("escalate", {}), f"{prefix}.escalate", CHAT_ROLES, problems)
+    escalation_roles = (*CHAT_ROLES, *IMPLEMENTED_EXTRA_ROLES)
+    entries = _mapping(data.get("escalate", {}), f"{prefix}.escalate", escalation_roles, problems)
     if "escalate" in data and base == SINGLE:
         problems.append(f"{prefix}.escalate: not allowed with base single")
     escalate = {}
-    for role in CHAT_ROLES:
+    for role in escalation_roles:
         if role not in entries:
             continue
         entry = entries[role]

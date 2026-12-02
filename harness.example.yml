@@ -9,14 +9,14 @@ profiles:
   measured:
     base: roles_analyst
     roles:
-      # This release requires all three optional roles to be off.
+      # The reviewer is available on either roles base.
       scout: off
       reviewer: off
       looker: off
     # Entry names refer to the model library (file or saved entries).
     # A missing or unconfigured entry falls back to the role's normal target.
     escalate:
-      planner: strong        # A retry requested by the supervisor.
+      planner: strong        # A supervisor retry or the next call after a reviewer send-back.
       analyst: strong        # A single repair of malformed JSON.
       supervisor: strong     # A single repair of malformed JSON.
     budget:
@@ -25,6 +25,10 @@ profiles:
   brief:
     base: single
     budget: {model_calls: 4}
+  # reviewed:
+  #   base: roles
+  #   roles: {reviewer: on}
+  #   escalate: {reviewer: strong, planner: strong}
 
 # Uncomment to run this profile for auto, including cloud visitors.
 # default: measured

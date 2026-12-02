@@ -8,6 +8,9 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Added
 
+- An opt-in reviewer checks ready planner cards before delivery or auto-run. It can send one
+  card back per request. The settings API accepts a reviewer model selection, and the chat
+  stream reports its verdict, stage and usage. Requires `revit-bridge` 0.14.0.
 - Named chat profiles in optional `harness.yml`, with a default profile, model library
   overrides for supervisor-requested planner retries and JSON repairs, and per-request
   call and elapsed-time budgets. The mode picker, usage records and bench support profile names.

@@ -17,6 +17,12 @@ the page reported an execution (first frame of that turn), ``event: error``
 for a model failure, and a final ``event: done`` / ``[DONE]``; the response
 header ``X-Session-Id`` names the server-side session.
 
+An optional reviewer checks ready planner cards before delivery or automatic execution.
+Its stage nests within the planner's. Immediately before a released card, ``event: review``
+carries ``{verdict: "pass", note}`` for a non-empty note, or ``{verdict: "revise", note,
+sent_back: false}`` after a previous send-back. The first revise withholds the card and
+emits ``{verdict: "revise", note, sent_back: true}``.
+
 A multi-step task emits ``event: plan`` when the planner calls ``set_plan`` and when a
 step changes state. The snapshot carries ``{plan_id, steps: [{id, title, status,
 evidence_id?}]}``. A completed step may be followed by a new planner stage and
@@ -158,7 +164,8 @@ from backend.sketches import MAX_IMAGE_BYTES as MAX_SKETCH_IMAGE_BYTES, checked_
 from backend.api.errors import ApiError, responses
 from backend.language import prefers_chinese
 from backend.api.model_tools import (
-    TOOL_DEFINITIONS, WORKBENCH_LINK, ToolOutcome, call_tool, parse_arguments, workflow_card,
+    PROPOSE_SPEC, TOOL_DEFINITIONS, WORKBENCH_LINK, ToolOutcome, call_tool, parse_arguments, proposal_checkpoint,
+    workflow_card,
 )
 from backend.api.direct_reads import selection_record
 from backend.selection import SELECTION_WRITERS
@@ -581,7 +588,7 @@ def kept_tool_message(message: dict, keep: int = TOOL_RESULT_KEEP) -> dict:
 class LoopResult:
     """The last round's text and, for a JSON chat role, its parsed hand-off."""
     text: str = ""
-    parsed: roles.Routing | roles.Verdict | None = None
+    parsed: roles.Routing | roles.Verdict | roles.Review | None = None
 
 
 def limit_advice(target: ModelTarget) -> str:
@@ -619,7 +626,7 @@ class Turn:
 
     def __init__(self, session: Session, turn: int, run_label: str | None, bridge: bool,
                  profile: HarnessProfile = BUILTINS[MODE_SINGLE],
-                 execution: dict | None = None):
+                 execution: dict | None = None, *, headers: Mapping[str, str] | None = None, designer_text: str = ""):
         self.session = session
         self.turn = turn
         self.run_label = run_label
@@ -628,6 +635,10 @@ class Turn:
         self.mode = profile.name
         self.started = time.monotonic()
         self.warned_roles: set[str] = set()
+        self.headers = headers if headers is not None else {}
+        self.designer_text = designer_text
+        self.review_sent_back = False
+        self.warned_missing_reviewer = False
         self.routing = roles.FALLBACK_ROUTING
         self.mode_sent = False
         self.execution = execution                      # the run this turn reports, if it reports one
@@ -640,7 +651,7 @@ class Turn:
         self.capture_context = []
         self.calls_log = get_log_store()
         self.round = 0
-        self.open: tuple[str, str] | None = None        # (role, model) of the stage now open
+        self.open_stages: list[tuple[str, str]] = []
         self.ran: dict[str, str] = {}                   # role -> model, in the order the roles ran
 
     def limit_notice(self, role: str, target: ModelTarget, exc: OutputLimitError) -> str:
@@ -649,7 +660,8 @@ class Turn:
         the limit can be raised (``limit_advice``). The turn ends there: no repair call, no
         fallback."""
         if self.session.chinese:
-            label = {roles.PLANNER: "规划员", roles.ANALYST: "分析员", roles.SUPERVISOR: "监督员"}.get(role, role)
+            label = {roles.PLANNER: "规划员", roles.ANALYST: "分析员", roles.SUPERVISOR: "监督员",
+                     roles.REVIEWER: "审稿员"}.get(role, role)
             state = self.limit_state(role)
             return (f"{label}（{target.model}）已用完输出额度（{exc.param} {exc.limit}）。{state} "
                     "可调高模型配置的 max_tokens 或宿主的 LLM_MAX_TOKENS 后重试。")
@@ -747,10 +759,12 @@ class Turn:
         return normal
 
     def stage(self, role: str, model: str, status: str) -> str:
-        self.open = (role, model) if status == "start" else None
         if status == "start":
+            self.open_stages.append((role, model))
             self.ran.pop(role, None)
             self.ran[role] = model
+        else:
+            self.open_stages.pop()
         payload = {"role": role, "model": model, "status": status}
         if not self.mode_sent:
             # The turn's first event with run metadata carries the mode it runs in.
@@ -765,7 +779,7 @@ class Turn:
 
     def close(self) -> list[str]:
         """``stage end`` of the stage still open, if any: every way the turn ends sends it."""
-        return [self.stage(*self.open, "end")] if self.open is not None else []
+        return [self.stage(role, model, "end") for role, model in reversed(self.open_stages.copy())]
 
     def tool_event(self, role: str, event_id: str, name: str, args: dict, status: str, **extra) -> str:
         return format_sse_event("tool", {"id": event_id, "role": role, "name": name, "args": args,
@@ -800,6 +814,8 @@ class Turn:
     def model_context(self, role: str, messages: list[dict], *, vision: bool) -> list[dict]:
         """Apply the host context to a copy. Session history contains only text."""
         context = list(messages)
+        if role == roles.REVIEWER:
+            return context
         plan = self.session.plan if self.bridge else None
         if plan and plan.current:
             index = next(i for i in range(len(context) - 1, -1, -1) if context[i]["role"] == "user")
@@ -937,6 +953,23 @@ class Turn:
                 prompt = "接下来要怎么做？" if session.chinese else "How would you like to proceed?"
                 yield self.next_step_question(prompt, chinese=session.chinese, allow_skip=True, workflow_plan=session.plan)
 
+    async def review_card(self, outcome: ToolOutcome, out: LoopResult):
+        target = await resolve_model(roles.REVIEWER, self.headers)
+        if not target.llm.configured:
+            if not self.warned_missing_reviewer:
+                _log.warning("Harness profile %s: reviewer has no configured model; skipping review", self.mode)
+                self.warned_missing_reviewer = True
+            return
+        messages = [{"role": "system", "content": self.session.role_prompt(roles.REVIEWER, build_role_prompt)},
+                    {"role": "user", "content": roles.reviewer_message(self.designer_text, outcome.spec_event["spec"],
+                                                                       outcome.result["reconcile"])}]
+        yield self.stage(roles.REVIEWER, target.model, "start")
+        async for frame in self.run_role(REGISTRY[roles.REVIEWER], target, messages, out):
+            yield frame
+        if out.parsed is None:
+            out.parsed = roles.Review(roles.REVIEW_PASS, "")
+        yield self.stage(roles.REVIEWER, target.model, "end")
+
     async def loop(self, role: str, target: ModelTarget, messages: list[dict], tools: list[dict] | None, *,
                    max_rounds: int, stream: bool, keep: Callable[[dict], None] | None,
                    offered: tuple[str, ...] | None, out: LoopResult) -> AsyncGenerator[str, None]:
@@ -946,12 +979,24 @@ class Turn:
         and the capped tool results); ``offered`` is the role's tool subset - a call of any other
         tool is answered ``tool_not_offered`` and never run (None: the one loop, every tool).
         The last round's text ends in ``out``. ``LLMError`` and a raising tool end the turn."""
-        llm = target.llm
+        normal_target = next_target = target
+
+        def record_tool(reply):
+            if keep is not None:
+                keep(kept_tool_message(reply))
+            messages.append(reply)
+
+        def close_remaining(remaining):
+            for pending in remaining:
+                record_tool(tool_message(pending, {"error": "card_pending"}))
+
         initial_length = len(messages)
         # Keep planner capture frames byte-identical across tool rounds, including
         # when set_plan changes the host context. Its result carries the new plan.
         prefix = self.model_context(role, messages, vision=target.vision) if self.capture_context and role == roles.PLANNER else None
         for round_no in range(max_rounds + 1):
+            target, next_target = next_target, normal_target
+            llm = target.llm
             # The last round goes out without tools so the model has to answer in text.
             round_tools = tools if round_no < max_rounds else None
             parts: list[str] = []
@@ -959,12 +1004,16 @@ class Turn:
             stats = CallStats()
             started = time.monotonic()
             try:
-                context = prefix + messages[initial_length:] if prefix is not None else self.model_context(role, messages, vision=target.vision)
+                if prefix is not None and target.vision == normal_target.vision:
+                    context = prefix + messages[initial_length:]
+                else:
+                    context = self.model_context(role, messages, vision=target.vision)
                 self.check_budget(role)
                 self.round += 1
                 this_round = self.round
+                memory = None if role == roles.REVIEWER else self.session.provider_memory
                 async for item in stream_completion(llm, context, tools=round_tools, stats=stats,
-                                                    memory=self.session.provider_memory, **target.options):
+                                                    memory=memory, **target.options):
                     if isinstance(item, str):
                         parts.append(item)
                         if stream:
@@ -1008,6 +1057,7 @@ class Turn:
             questions = None
             stop_reply = None
             for index, call in enumerate(calls, start=1):
+                before_proposal = None
                 event_id = f"{self.turn}.{this_round}.{index}"     # unique in the session
                 args = parse_arguments(call.arguments)
                 shown_args = shown_arguments(call.arguments, args)
@@ -1024,6 +1074,9 @@ class Turn:
                         outcome = ToolOutcome({"error": "tool_not_offered", "tool": call.name,
                                                "message": f"the {role} has only: {', '.join(offered)}"})
                     else:
+                        if (call.name == PROPOSE_SPEC and role == roles.PLANNER and roles.REVIEWER in self.profile.roles
+                                and not (self.session.plan and self.session.plan.current and self.session.plan.workflow)):
+                            before_proposal = proposal_checkpoint(self.session)
                         outcome = await call_tool(call.name, args, self.session)
                     auto_card = bool(self.auto and outcome.spec_event is not None)
                     if auto_card:
@@ -1031,6 +1084,13 @@ class Turn:
                             return call_tool(call.name, {**args, "spec": {**args["spec"], "interpretations": items}},
                                              self.session)
                         outcome = await self.check_auto_card(outcome, repropose)
+                    accepted = isinstance(outcome.result, dict) and outcome.result.get("accepted") is True
+                    release = None
+                    if before_proposal and outcome.spec_event is not None and accepted:
+                        # Keep the displayed card current while the tool trace and review
+                        # stream, including a budget stop or disconnected client.
+                        release = proposal_checkpoint(self.session)
+                        before_proposal()
                     reply = tool_message(call, outcome.result)
                     if call.name == "list_tools" and has_host_marker(reply["content"]):
                         reply["content"] = quote_marked_json(outcome.result)
@@ -1059,19 +1119,51 @@ class Turn:
                 if outcome.image_event:
                     reason = "context_disabled" if not get_settings().capture_context else "vision_unavailable" if not target.vision else None
                     yield format_sse_event("view_image", {**outcome.image_event, "context_reason": reason})
+                review = None
+                if release:
+                    plan = self.session.plan
+                    step = plan.current if plan else None
+                    reviewed = LoopResult()
+                    try:
+                        async for frame in self.review_card(outcome, reviewed):
+                            yield frame
+                        if step and (plan.current is not step or plan.confirmed or plan.reporting):
+                            raise LLMError("The plan step changed while its card was being reviewed.")
+                    except BaseException:
+                        record_tool(reply)
+                        close_remaining(calls[index:])
+                        raise
+                    review = reviewed.parsed
+                    if review and review.verdict == roles.REVIEW_REVISE and not self.review_sent_back:
+                        self.review_sent_back = True
+                        record_tool(reply)
+                        close_remaining(calls[index:])
+                        note = json.dumps(roles.review_note(review), ensure_ascii=False)
+                        retry = {"role": "user", "content": f"{roles.REVIEW_PREFIX} {note}"}
+                        if keep is not None:
+                            keep(retry)
+                        messages.append(retry)
+                        yield format_sse_event("review", {"verdict": review.verdict, "note": review.note[:roles.TEXT_MAX],
+                                                          "sent_back": True})
+                        next_target = await self.escalation_target(role, normal_target)
+                        auto_card = False
+                        break
+                    release()
                 if outcome.plan_event is not None:
                     yield format_sse_event("plan", outcome.plan_event)
+                if review and (review.note or review.verdict == roles.REVIEW_REVISE):
+                    event = {"verdict": review.verdict, "note": review.note[:roles.TEXT_MAX]}
+                    if review.verdict == roles.REVIEW_REVISE:
+                        event["sent_back"] = False
+                    yield format_sse_event("review", event)
                 if outcome.spec_event is not None:
                     # The page shows this card instead of any earlier one: the turn's card is the last.
                     # A refusal that sends no card (no spec event) leaves it as it was.
-                    accepted = isinstance(outcome.result, dict) and outcome.result.get("accepted") is True
                     self.card = "ready" if accepted else "not_ready"
                     if outcome.spec_event.get("run") != "auto" or not outcome.spec_event.get("selection_reference"):
                         yield format_sse_event("spec", outcome.spec_event)
                 # The session keeps at most the head; this turn sees all of it.
-                if keep is not None:
-                    keep(kept_tool_message(reply))
-                messages.append(reply)
+                record_tool(reply)
                 if outcome.questions_event is not None:
                     questions = outcome.questions_event
                     stop_reply = outcome.stop_reply
@@ -1079,11 +1171,7 @@ class Turn:
                 revised_workflow = (call.name == "set_plan" and outcome.plan_event and self.session.plan.workflow)
                 if auto_card or workflow_call or revised_workflow:
                     # Close every call ID in this assistant message before handing off.
-                    for remaining in calls[index:]:
-                        skipped = tool_message(remaining, {"error": "card_pending"})
-                        messages.append(skipped)
-                        if keep is not None:
-                            keep(kept_tool_message(skipped))
+                    close_remaining(calls[index:])
                     if outcome.spec_event and outcome.spec_event.get("run") == "auto":
                         async for frame in self.execute_auto_card(outcome.spec_event):
                             yield frame
@@ -1571,6 +1659,7 @@ async def chat(req: ChatRequest, request: Request,
                       "mention:element#<id>[,<id>...] with the same IDs.")
         if block:
             text = f"{text}\n\n{block}"
+    designer_text = text if req.message is not None else ""
     if sketch_text:
         text = f"{text}\n\n{sketch_text}"
     # A device read can yield. Consume the form only after preflight succeeds
@@ -1664,7 +1753,8 @@ async def chat(req: ChatRequest, request: Request,
         session.form_routing = None
         session.form_stop_reply = None
     turn = session.next_turn()
-    run = Turn(session, turn, run_label, req.bridge, profile, execution=req.execution)
+    run = Turn(session, turn, run_label, req.bridge, profile, execution=req.execution,
+               headers=request.headers, designer_text=designer_text)
     image_notice = None
     if visible_entries:
         image_notice = "context_disabled" if not settings.capture_context else "vision_unavailable" if not target.vision else None
