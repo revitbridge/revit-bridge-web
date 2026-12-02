@@ -6177,7 +6177,8 @@
                 "analyst",
                 "planner",
                 "supervisor",
-                "optimizer"
+                "optimizer",
+                "reviewer"
               ]
             },
             "type": "object",
@@ -6679,7 +6680,8 @@
               "analyst",
               "planner",
               "supervisor",
-              "optimizer"
+              "optimizer",
+              "reviewer"
             ],
             "title": "Role"
           },

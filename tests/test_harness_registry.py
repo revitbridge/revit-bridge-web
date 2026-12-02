@@ -7,10 +7,12 @@ from backend.harness.spec import REGISTRY
 
 
 def test_registry_names_are_accepted_by_the_models_file(tmp_path):
-    assert tuple(REGISTRY) == names.ALL_ROLES == models_file.ALL_ROLES == ("analyst", "planner", "supervisor", "optimizer")
+    assert tuple(REGISTRY) == names.ALL_ROLES == models_file.ALL_ROLES == (
+        "analyst", "planner", "supervisor", "optimizer", "reviewer")
     assert tuple(spec.name for spec in REGISTRY.values()) == tuple(REGISTRY)
     assert names.CHAT_ROLES == models_file.ROLES == roles.ROLES == ("analyst", "planner", "supervisor")
-    assert tuple(spec.name for spec in REGISTRY.values() if spec.package_role is not None) == names.CHAT_ROLES
+    assert tuple(spec.name for spec in REGISTRY.values()
+                 if spec.package_role is not None and spec.name not in names.EXTRA_ROLES) == names.CHAT_ROLES
     for spec in REGISTRY.values():
         assert spec.inherits == names.INHERITS.get(spec.name)
     mapping = dict.fromkeys(REGISTRY, "main")
@@ -36,4 +38,5 @@ def test_registry_tools_match_the_chat_routes():
         "planner": roles.ROUTE_TOOLS,
         "supervisor": roles.SUPERVISOR_TOOLS,
         "optimizer": (),
+        "reviewer": (),
     }

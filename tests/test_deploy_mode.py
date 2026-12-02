@@ -295,11 +295,11 @@ def test_a_local_host_publishes_no_relay(make_client, local_env):
         "autoRun": {"max_steps": 8, "excluded_tools": ["delete_elements", "delete_selected", "delete_elements_by_category"]},
         "authoring": True,
         "roles": False, "chatModes": ["auto", "single", "roles", "roles_analyst"], "chatModeDefault": "single",
-        "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer"]},
+        "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer", "reviewer"]},
         "slotTokenRequired": False, "maxSlots": 0,
-        "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None}, "modelsFile": False,
+        "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None}, "modelsFile": False,
         "modelLibrary": [],
-        "modelSelection": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None}}
+        "modelSelection": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None}}
     assert client.get(f"{B}/slots").json() == {"max_devices": 0, "connected": 0}
     service = client.get(f"{B}/service-health").json()
     assert service == {"status": "ok", "remote_relay_ready": False, "connected_devices": 0,

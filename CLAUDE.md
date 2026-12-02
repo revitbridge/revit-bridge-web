@@ -99,6 +99,8 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   package role, host lines, tools, output format, parser, tool-round limit, streaming, history and
   inheritance in a `RoleSpec` in `REGISTRY`. `Turn.run_role` uses the spec to call `Turn.loop` for
   each chat role and repair an invalid JSON hand-off once.
+  `reviewer_message`, `parse_review` and `review_note` carry a ready planner card to the optional
+  reviewer and its requested fix back. `Turn.review_card` nests its stage inside the planner's.
   `profiles.py` reads `harness.yml`, defines the built-in and file profiles, and publishes the
   profile catalogue in `/config.json` under `features.harness`. `backend/config_file.py` reads
   deployment YAML for both the harness and models files.
@@ -108,7 +110,7 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
 - `backend/relay.py` - `DeviceRelay` / `WebSocketRevitClient` (same surface as `RevitClient`).
   Its optional `mention_cache_scope` identifies the live connection for the package's picker cache.
 - `backend/localguard.py` - the request guard of a local host (proxy headers, Host, peer, Origin of writes).
-- `backend/skill_store.py`, `backend/log_store.py` (interaction logs and the `llm_calls` table: one row per model call, no text, no key), `backend/config.py`, `backend/models_file.py` (startup validation, the file and saved model library, per-role selections, optimizer fallback, `resolve(role, headers)` -> `ModelTarget` and the model features in `/config.json`), `backend/upgrade.py` (0.1 data-volume repair at startup).
+- `backend/skill_store.py`, `backend/log_store.py` (interaction logs and the `llm_calls` table: one row per model call, no text, no key), `backend/config.py`, `backend/models_file.py` (startup validation, the file and saved model library, per-role selections, optimizer and reviewer fallback, `resolve(role, headers)` -> `ModelTarget` and the model features in `/config.json`), `backend/upgrade.py` (0.1 data-volume repair at startup).
 - `frontend/src` - Vite + React; `config.ts` loads `/config.json` before render (`features.chatModes` / `chatModeDefault` feed `components/task/chatMode.ts` and the task page's `ChatModeSelect`: the pick in `localStorage`, sent as `mode` by `flow.ts`); pages in `components/pages` (`route.ts`: `/capabilities/workbench` opens the Capabilities page's workbench, every other path the tabs); `components/hostv2/trace` the tool timeline and the token panel, fed by `components/task/flow.ts` (each reply keeps its `stage` / `tool` / `usage` events); `components/hostv2/workbench` the workbench component (editor, check, dry run, save, run, the tool list; every call through the `WorkbenchApi` it is given, types in `types/hostv2.ts`), `api/workbench.ts` its one HTTP client, `components/capabilities/WorkbenchPage.tsx` the page that wires them (with `workbenchRun.ts`: Run runs the saved tool through the spec card); `components/hostv2/mention` the mention input (the `@` picker; `ElementPreview.tsx` and `shape.ts` draw the rough 3D shape of the element the picker is on, from `GET /mentions/preview`), used by `components/task/ChatPanel.tsx`, fed by `components/task/mentions.ts` (`GET /mentions`, 10 s timeout; the picks' statuses from `event: mentions`).
 - `frontend/src/components/connect/ModelPopover.tsx` - header model picker and the role selectors shared with Settings.
 - `bench/` - the token bench (`python -m bench`; `bench/tests` run with `uv run pytest`). `--mode`
@@ -132,8 +134,8 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   `VITE_API_BASE_URL` or any other build-time address.
 - Every role gets its normal target from `models_file.resolve(role, headers)`. A page selection chooses the
   entry's endpoint, model, key and provider options ahead of the deployment defaults, saved groups
-  and browser headers. A file entry wins a duplicate name. An optimizer without a selection or
-  file mapping inherits the planner's resolution.
+  and browser headers. A file entry wins a duplicate name. An optimizer or reviewer without a
+  selection or file mapping inherits the planner's resolution.
 - Read `HARNESS_FILE` (default `DATA_DIR/harness.yml`) once at startup. A missing default file
   leaves the built-ins in effect. A missing explicit file, aliases, duplicate keys, unknown fields,
   invalid values and enabling an unimplemented role refuse startup. Diagnostics identify the
@@ -141,11 +143,16 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   until their implementations exist.
 - `Turn.mode` is the profile name on the first stage event and every call row. Branch on
   `Turn.profile.base` for behavior. With the bridge disabled, use the built-in single profile.
-  A planner retry after an enforced supervisor verdict and a JSON role's one repair may use
-  `models_file.resolve_entry`. A workflow step or a continuation after done uses its usual target.
+  A planner retry after an enforced supervisor verdict, a JSON role's one repair and the next
+  planner call after a reviewer send-back may use `models_file.resolve_entry`.
+  A workflow step or a continuation after done uses its usual target.
   An escalated repair stays in the open stage, whose events keep the role's normal model, while
   the `usage` event and `llm_calls` row record the model used for the call.
   Output exhaustion ends the turn immediately.
+- Review only accepted planner cards in profiles that enable the reviewer. Saved workflow cards
+  bypass review. The first revise withholds the card, restores the previous proposal and closes
+  outstanding tool calls. The next revise releases the card. Run review before auto-execution.
+  Reviewer prompts, replies and repairs stay outside the session history.
 - `Turn.loop` checks the profile budget immediately before dispatch. The round counter and
   monotonic time from turn creation cover all roles, repairs, and auto-run reports in one SSE
   stream. A reached limit closes the stage and emits the localized error with the retained state.
@@ -251,8 +258,8 @@ Runtime attribute lookup across the host/package boundary:
   `None` when disconnected. The 0.10 picker looks up
   this exact name to keep cached inventories separate across devices and reconnects.
 
-`pyproject.toml` requires `revit-bridge==0.13.1` from PyPI; `uv.lock` pins the exact
-release (0.13.1). When the host needs something newer, bump the constraint and
+`pyproject.toml` requires `revit-bridge==0.14.0` from PyPI; `uv.lock` pins the exact
+release (0.14.0). When the host needs something newer, bump the constraint and
 `uv lock`. No test counts the built-in packs or names the first one: compare a listing with
 `tests/conftest.py` `builtin_pack_names()` (read from the installed wheel), and give a user pack in
 a test a name no release ships (`count_walls`, not a `create_*` or `list_*` name).

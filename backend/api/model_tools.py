@@ -459,6 +459,27 @@ def _refused(code: str, message: str) -> ToolOutcome:
                         "reconcile": None})
 
 
+def proposal_checkpoint(session: Session):
+    """Capture the proposal, any plan step and the auto-run inspection of this card."""
+    spec, proposed, selection = session.spec, session.proposed_in_request, session.card_selection
+    direct_reads = session.direct_reads  # A guarded direct read can fall back to a card.
+    assumptions = session.auto_assumptions
+    pending = session.pending_interpretations.copy()
+    plan = session.plan
+    step = plan.current if plan else None
+    if step:
+        plan_spec, interpretations, status = plan.proposed, plan.interpretations, step.status
+
+    def restore():
+        session.spec, session.proposed_in_request, session.card_selection = spec, proposed, selection
+        session.direct_reads = direct_reads
+        session.auto_assumptions, session.pending_interpretations = assumptions, pending
+        if step:
+            plan.proposed, plan.interpretations, step.status = plan_spec, interpretations, status
+
+    return restore
+
+
 async def _propose_spec(args: dict, session: Session, *, host_workflow=False) -> ToolOutcome:
     """validate_spec + reconcile; the page sees the card, the model the verdict. An
     ``execute_code`` spec and a ``run_tool`` spec whose tool is not a tool name are

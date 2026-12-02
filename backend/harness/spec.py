@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from backend.harness import handoffs
-from backend.harness.names import ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, SUPERVISOR
+from backend.harness.names import ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, REVIEWER, SUPERVISOR
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,8 @@ REGISTRY = {spec.name: spec for spec in (
     # The optimizer is not a chat role. Its model call and parsing live in backend/workflow_text.py.
     RoleSpec(OPTIMIZER, package_role=None, host_lines=(), tools=(), output="json", parse=None,
              max_rounds=0, stream=False, keeps_history=False, inherits=INHERITS.get(OPTIMIZER)),
+    RoleSpec(REVIEWER, package_role=REVIEWER, host_lines=(), tools=(), output="json", parse=handoffs.parse_review,
+             max_rounds=0, stream=False, keeps_history=False, inherits=INHERITS[REVIEWER]),
 )}
 
 ROLES = CHAT_ROLES

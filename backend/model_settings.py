@@ -35,7 +35,7 @@ class ModelSettingsFile(PrivateSettingsFile):
 MODEL_FILE = ModelSettingsFile(_GROUP_FILE.filename, _GROUP_FILE.lockfile, 512 * 1024)
 
 
-SelectionRole = Literal["analyst", "planner", "supervisor", "optimizer"]
+SelectionRole = Literal["analyst", "planner", "supervisor", "optimizer", "reviewer"]
 LIBRARY_LIMIT = 20
 SAVED_NAME = r"[A-Za-z][A-Za-z0-9_-]{0,39}"
 # File entry names also allow dots and an initial digit or punctuation.

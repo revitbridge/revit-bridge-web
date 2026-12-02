@@ -489,9 +489,10 @@ with the host admin password to read details or make changes. Saving, rotating o
 group takes effect on the next request. Clearing a role restores its shared or deployment defaults.
 
 The **Model library** lists read-only entries from `models.yml` and up to 20 named entries saved
-on the host. Open the model button at the top right to choose an entry for each role, or choose
+on the host. Open the model button at the top right to choose an analyst, planner, supervisor or optimizer entry, or choose
 **Default** to restore its usual settings. A selected entry supplies its own endpoint, key, API and
-image support. The optional optimizer inherits the planner unless it has a selection or a file mapping.
+image support. The optimizer and reviewer each inherit the planner's model unless they have their
+own selection or file mapping. The settings API accepts `reviewer` as a selection role.
 
 The host stores these credentials in `secrets.json` under `REVIT_BRIDGE_WEB_HOME`. Choose a
 private directory outside the checkout and web root for this override. The defaults are
@@ -593,10 +594,13 @@ Copy `harness.example.yml` to `DATA_DIR/harness.yml` or set `HARNESS_FILE` to it
 the host. Each profile names a built-in `base`. Set `default` to a profile name to use it for
 `auto`. The mode picker and `bench --mode` accept profile names. The host validates the file at
 startup. The names `single`, `roles`, `roles_analyst`, `auto` and `mixed` are reserved.
-The optional role switches `scout`, `reviewer` and `looker` must stay off in this release.
+Set `roles: {reviewer: on}` on a `roles` or `roles_analyst` profile to review ready planner cards
+before the page receives them or auto-run executes them. Saved workflow steps bypass review.
+The `scout` and `looker` switches must stay off in this release.
 
 On either roles base, `escalate.planner` selects a model library entry for a planner segment
-sent back by the supervisor's enforced retry verdict. `escalate.analyst` and `escalate.supervisor`
+sent back by the supervisor's enforced retry verdict. It also selects the planner's next call
+after a reviewer send-back. `escalate.analyst`, `escalate.supervisor` and `escalate.reviewer`
 select the entry for their single JSON repair call. An unavailable entry uses the normal role
 model. Every base supports `budget.model_calls` (1-200) and `budget.seconds` (10-1800). Before
 each call the host checks the whole request, including repairs and automatic execution reports.
@@ -604,7 +608,7 @@ A reached budget ends the stream with an error notice. Omit either limit to leav
 
 ### The chat's roles
 
-With the roles the chat splits each request into up to three roles, each with its own instructions
+With the roles the chat splits each request into role segments, each with its own instructions
 (the package's role texts, `host_instructions(role=..., code=False)`), its own tools and its own
 model (see *Models by role*); the analyst runs in mode `roles_analyst` only:
 
@@ -613,6 +617,12 @@ model (see *Models by role*); the analyst runs in mode `roles_analyst` only:
 | analyst | routes the message: `chat` (talk, answer), `query` (read the model), `tool` (use a saved tool) or `none` (no tool does it); lists the facts still needed | the message with its `@` selections, a digest of the open model (the package's `snapshot_digest`, at most 1200 characters), the tool list (a name and one line each), the open task (its route and tool and the last message you got) | none |
 | planner | reads the model, picks tools, asks and proposes the spec | the session conversation, routing, its tool results and visible session captures for a vision-enabled planner | Query route offers `query`, `get_project_snapshot`, `ask_designer`, `ask_selection`, `open_view` and `capture_view_image`. The tool route also offers `list_tools`, `get_tool_choices`, `missing_params`, `reconcile`, `propose_spec` and `set_plan`. |
 | supervisor | reports a run truthfully; on a failure sends the task back to the planner or asks you | the spec the page confirmed for this run (or, when it confirmed none in this session, the planner's last proposal, labelled as proposed), a summary of the execution result, the validator's checks (the failed ones first), how often the task went back | `query` (read-only) |
+| reviewer (opt-in) | checks whether a ready card matches the request | the current designer message with selections, the proposed spec and its reconcile summary | none |
+
+A reviewer can return one card per request. The planner receives its note and requested fix.
+A second revise verdict releases the card with the note. The stream sends a `review` event for
+both revise verdicts and for a pass with a note. An unreadable verdict after one repair counts
+as a pass with an empty note. An unconfigured reviewer is skipped.
 
 In mode `roles_analyst` (`ROLES_ANALYST=on`, or a request's `mode`; the default mode `roles` has no
 analyst and sends every message to the planner with route `tool`) the analyst answers one JSON
@@ -738,9 +748,9 @@ roles:
   model used without the browser's model settings. Without a models file (and `LLM_MAX_TOKENS`
   unset) every request is the chat api with `max_tokens` 16384, `temperature` 0.3 and a 300 s read
   timeout (it was 120 s).
-- **Roles** include `analyst`, `planner`, `supervisor` and the optional `optimizer`. Only
+- **Roles** include `analyst`, `planner`, `supervisor`, `optimizer` and `reviewer`. Only
   `planner` is required. Omitted chat roles use the planner's file entry, and an unmapped
-  optimizer inherits the planner's effective model unless the optimizer has its own selection.
+  optimizer or reviewer inherits the planner's effective model unless it has its own selection.
 - **Saved settings and browser headers.** Without a library selection, a saved role group takes precedence over the shared
   group. It can select an endpoint and model above the YAML entry. At the entry's endpoint the
   named environment key takes precedence over the saved key. Provider options apply when both
