@@ -54,17 +54,7 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   `LLM_SINGLE_MODEL=1` (`WebSettings.single_model`) is the one loop as before the roles - system
   prompt from the package with `code=False, mentions=True`, plus `WORKBENCH_LINE` and all planner
   tools. An active plan uses the same configured model to review the current step and prepare the next card.
-  A request with `bridge: false` uses the baseline prompt and no tools;
-  `backend/roles.py` the role table, the route -> tools map (`ROUTE_TOOLS`, `SUPERVISOR_TOOLS`; a call
-  outside it is `tool_not_offered`, never run), the hand-offs (`analyst_message`, `planner_message`,
-  `retry_message`, `supervisor_message`), the parsing of the analyst's and the supervisor's JSON
-  (`parse_routing`, `parse_verdict`, one repair call, then `FALLBACK_ROUTING` / `fallback_verdict`),
-  the verdict held to the package's (`enforce` on the raw result: validator failed or no success
-  is never `done`, a run that succeeded is not sent back, a refusal by nature - `refusal_kind`, read
-  from the package's fields - is never `retry`, at most `MAX_RETRIES` in a row), the caps of
-  everything a model or the session gets of a result (`clip`, `execution_summary`,
-  `supervisor_message`: `MESSAGE_KEEP` = the one loop's `EXECUTION_KEEP`) and the session's open
-  task (`RoleTask`, `next_task`: only a `tool` routing opens one);
+  A request with `bridge: false` uses the baseline prompt and no tools.
   `backend/api/model_tools.py` provides the six read-only tools, `set_plan`, `propose_spec` (saved tools
   only) and `ask_designer`. The last tool ends the turn with an inline `questions` event. An optional
   `answers` field in the next chat request submits the active form. The host validates and labels
@@ -94,6 +84,21 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   the `provider_memory`); `backend/mention_check.py` the `unknown_mention` check of a spec's
   `mention` evidence against the session's picks (the model's `propose_spec` and `reconcile`, the
   HTTP spec routes; `/spec/confirm` also reads the picks again, `recheck_picks` in `bridge.py`).
+- `backend/harness/` - `handoffs.py` the role table, the route -> tools map (`ROUTE_TOOLS`, `SUPERVISOR_TOOLS`; a call
+  outside it is `tool_not_offered`, never run), the hand-offs (`analyst_message`, `planner_message`,
+  `retry_message`, `supervisor_message`), the parsing of the analyst's and the supervisor's JSON
+  (`parse_routing`, `parse_verdict`, one repair call, then `FALLBACK_ROUTING` / `fallback_verdict`),
+  the verdict held to the package's (`enforce` on the raw result: validator failed or no success
+  is never `done`, a run that succeeded is not sent back, a refusal by nature - `refusal_kind`, read
+  from the package's fields - is never `retry`, at most `MAX_RETRIES` in a row), the caps of
+  everything a model or the session gets of a result (`clip`, `execution_summary`,
+  `supervisor_message`: `MESSAGE_KEEP` = the one loop's `EXECUTION_KEEP`) and the session's open
+  task (`RoleTask`, `next_task`: only a `tool` routing opens one);
+  `backend/roles.py` re-exports the chat role names and hand-offs.
+  `names.py` defines the role names and model inheritance, and `spec.py` records each role's name,
+  package role, host lines, tools, output format, parser, tool-round limit, streaming, history and
+  inheritance in a `RoleSpec` in `REGISTRY`. `Turn.run_role` uses the spec to call `Turn.loop` for
+  each chat role and repair an invalid JSON hand-off once.
 - `backend/api/usage.py` - `GET /api/usage`, `/api/usage/runs` (totals per run label, the run's chat `mode` (`mixed` for more than one), and `by_role`: the same per role and model): the `llm_calls` rows read back.
 - `backend/workflow_text.py` serves `POST /api/v1/bridge/workflows/optimize-text` in `backend/api/workflows.py` by sending draft wording, step identifiers, labels and parameter names to the optimizer and returning suggestions for review.
 - `backend/sketches.py` keeps plan and orthographic 3D capture frames per device for 30 minutes in the bounded `SketchStore`. The page receives the view kind and available levels. The frame stays on the host. `bridge.py` passes the strokes and optional projection level to `revit_bridge.sketch`. `chat.py` resolves them again and appends `sketch_block`. A picture validated by `checked_png` joins the session captures after the turn lock is acquired and is available to the planner on that turn. `components/task/SketchPad.tsx` and `sketch.ts` display the package's open or closed lines and snap targets.

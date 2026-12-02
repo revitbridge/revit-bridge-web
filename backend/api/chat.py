@@ -134,7 +134,7 @@ import re
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Literal
@@ -165,6 +165,7 @@ from backend.api.direct_reads import selection_record
 from backend.selection import SELECTION_WRITERS
 from backend.workflow_run import catalogue as workflow_catalogue
 from backend.config import ROLES_ANALYST as MODE_ROLES_ANALYST, SINGLE as MODE_SINGLE, get_settings
+from backend.harness.spec import REGISTRY, WORKBENCH_LINE, RoleSpec
 from backend import llm as llm_client
 from backend.llm import (
     SSE_DONE, CallStats, LLMError, OutputLimitError, assistant_message, format_sse, format_sse_event,
@@ -181,7 +182,7 @@ router = APIRouter(prefix="/api", tags=["chat"])
 _log = logging.getLogger("backend.chat")
 
 HISTORY_WINDOW = 40          # messages sent to the model, cut at a user turn
-MAX_TOOL_ROUNDS = 8          # tool-call rounds per turn before the model must answer in text
+MAX_TOOL_ROUNDS = REGISTRY[roles.PLANNER].max_rounds
 TOOL_RESULT_KEEP = 8192      # characters of a tool result kept in the session after its turn
 ELISION_NOTE = "[tool result elided after {kept} characters; the model saw all {total} in the turn that produced it]"
 # An execution report (an ExecutionResult the page got from /run or /execute), as JSON
@@ -203,15 +204,6 @@ EXECUTION_PREFIX = "Execution result from the host (the designer did not write t
 # "Designer's selections" block: a session's prompt is fixed at its first turn and picks
 # may come on any later one, so the rule is always in it.
 INSTRUCTIONS = {"code": False, "mentions": True}
-
-# This host's one line after the package's text, the last of its Notes: where a tool that
-# does not exist yet is made. The link is the workbench page's path as a relative Markdown
-# link, which the chat renders as a link.
-WORKBENCH_LINE = (
-    f"- When no tool fits, describe it with exactly this Markdown link: {WORKBENCH_LINK} to try and save it for list_tools. "
-    "In form answers, other: true marks the designer's own words."
-)
-
 
 # bridge: false - the comparison baseline: no bridge instructions, no tools, no skills.
 BASE_PROMPT = (
@@ -344,15 +336,12 @@ def build_system_prompt(bridge: bool = True) -> str:
 
 
 def build_role_prompt(role: str) -> str:
-    """A role's system prompt: the package's text for it and at most one host line - the
-    planner's notes end with ``WORKBENCH_LINE``, the analyst's text with
-    ``roles.ANALYST_WORKBENCH_LINE`` as a paragraph of its own; the supervisor's as it is."""
-    text = host_instructions(role=role, **ROLE_INSTRUCTIONS)
-    if role == roles.PLANNER:
-        return text.rstrip("\n") + "\n" + WORKBENCH_LINE
-    if role == roles.ANALYST:
-        return text.rstrip("\n") + "\n\n" + roles.ANALYST_WORKBENCH_LINE
-    return text
+    """The package text with the chat role's host lines, including any paragraph break."""
+    spec = REGISTRY.get(role)
+    if spec is None or spec.package_role is None:
+        return host_instructions(role=role, **ROLE_INSTRUCTIONS)
+    text = host_instructions(role=spec.package_role, **ROLE_INSTRUCTIONS)
+    return "\n".join((text.rstrip("\n"), *spec.host_lines)) if spec.host_lines else text
 
 
 async def model_digest(session: Session, scope: str) -> str:
@@ -583,8 +572,9 @@ def kept_tool_message(message: dict, keep: int = TOOL_RESULT_KEEP) -> dict:
 
 @dataclass
 class LoopResult:
-    """What a role's loop produced: the text of its last round."""
+    """The last round's text and, for a JSON chat role, its parsed hand-off."""
     text: str = ""
+    parsed: roles.Routing | roles.Verdict | None = None
 
 
 def limit_advice(target: ModelTarget) -> str:
@@ -1057,35 +1047,35 @@ class Turn:
             if auto_card:
                 return
 
-    async def answer_json(self, role: str, target: ModelTarget, messages: list[dict], parse, *,
-                          parsed: list, tools: list[dict] | None = None, offered: tuple[str, ...] | None = None,
-                          max_rounds: int = 0) -> AsyncGenerator[str, None]:
-        """A role whose reply is one JSON object (the analyst, the supervisor): its loop, then
-        ``parse`` on its text; on a ``RoleOutputError`` one repair call (its reply, then
-        ``roles.REPAIR_INSTRUCTION``, no tools) and ``parse`` once more. ``parsed`` gets the
-        result, or None when the repaired reply could not be read either. Never more calls."""
-        out = LoopResult()
-        async for frame in self.loop(role, target, messages, tools, max_rounds=max_rounds, stream=False,
-                                     keep=None, offered=offered, out=out):
+    async def run_role(self, spec: RoleSpec, target: ModelTarget, messages: list[dict], out: LoopResult, *,
+                       route: str = roles.TOOL, **parse_context) -> AsyncGenerator[str, None]:
+        """Run one chat role with its tool subset. A malformed JSON hand-off gets one repair."""
+        offered = spec.tools[route] if isinstance(spec.tools, Mapping) else spec.tools
+        tools = roles.definitions(offered, TOOL_DEFINITIONS) if offered else None
+        keep = self.session.add if spec.keeps_history else None
+        async for frame in self.loop(spec.name, target, messages, tools, max_rounds=spec.max_rounds,
+                                     stream=spec.stream, keep=keep, offered=offered or None, out=out):
             yield frame
+        if spec.output == "text":
+            return
+        assert spec.parse is not None
         try:
-            parsed.append(parse(out.text))
+            out.parsed = spec.parse(out.text, **parse_context)
             return
         except roles.RoleOutputError as exc:
-            _log.info("%s reply not readable (%s): one repair call (session %s)", role, exc,
+            _log.info("%s reply not readable (%s): one repair call (session %s)", spec.name, exc,
                       self.session.session_id)
         messages.append({"role": "assistant", "content": out.text})
         messages.append({"role": "user", "content": roles.REPAIR_INSTRUCTION})
-        again = LoopResult()
-        async for frame in self.loop(role, target, messages, None, max_rounds=0, stream=False,
-                                     keep=None, offered=offered, out=again):
+        async for frame in self.loop(spec.name, target, messages, None, max_rounds=0, stream=spec.stream,
+                                     keep=None, offered=offered or None, out=out):
             yield frame
         try:
-            parsed.append(parse(again.text))
+            out.parsed = spec.parse(out.text, **parse_context)
         except roles.RoleOutputError as exc:
             _log.warning("%s reply not readable after the repair (%s): the host falls back (session %s)",
-                         role, exc, self.session.session_id)
-            parsed.append(None)
+                         spec.name, exc, self.session.session_id)
+            out.parsed = None
 
     async def planner(self, target: ModelTarget, route: str, out: LoopResult) -> AsyncGenerator[str, None]:
         """The planner's segment: the session's conversation (the caller added its user message)
@@ -1097,9 +1087,7 @@ class Turn:
         if get_settings().roles_planner_tools == "all":
             route = roles.TOOL                    # the tool route offers the full planner tool list
         yield self.stage(roles.PLANNER, target.model, "start")
-        async for frame in self.loop(roles.PLANNER, target, messages, roles.ROUTE_DEFINITIONS[route],
-                                     max_rounds=MAX_TOOL_ROUNDS, stream=True, keep=session.add,
-                                     offered=roles.ROUTE_TOOLS[route], out=out):
+        async for frame in self.run_role(REGISTRY[roles.PLANNER], target, messages, out, route=route):
             yield frame
         yield self.stage(roles.PLANNER, target.model, "end")
 
@@ -1126,11 +1114,10 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
         messages = [{"role": "system", "content": session.role_prompt(roles.ANALYST, build_role_prompt)},
                     {"role": "user", "content": roles.analyst_message(roles.tool_lines(packs), digest,
                                                                        session.role_task, text)}]
-        parsed: list = []
-        async for frame in run.answer_json(roles.ANALYST, analyst, messages,
-                                           lambda reply: roles.parse_routing(reply, names), parsed=parsed):
+        out = LoopResult()
+        async for frame in run.run_role(REGISTRY[roles.ANALYST], analyst, messages, out, tool_names=names):
             yield frame
-        routing = parsed[0] or roles.FALLBACK_ROUTING
+        routing = out.parsed or roles.FALLBACK_ROUTING
         yield run.stage(roles.ANALYST, analyst.model, "end")
         if routing.route in roles.ANSWERED_BY_ANALYST:
             yield format_sse(roles.analyst_reply(routing))
@@ -1192,12 +1179,10 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
     messages = [{"role": "system", "content": session.role_prompt(roles.SUPERVISOR, build_role_prompt)},
                 {"role": "user", "content": roles.supervisor_message(spec, execution, task.retries,
                                                                      confirmed=confirmed)}]
-    parsed: list = []
-    async for frame in run.answer_json(roles.SUPERVISOR, supervisor, messages, roles.parse_verdict, parsed=parsed,
-                                       tools=roles.SUPERVISOR_DEFINITIONS, offered=roles.SUPERVISOR_TOOLS,
-                                       max_rounds=roles.SUPERVISOR_TOOL_ROUNDS):
+    out = LoopResult()
+    async for frame in run.run_role(REGISTRY[roles.SUPERVISOR], supervisor, messages, out):
         yield frame
-    verdict = roles.enforce(parsed[0] or roles.fallback_verdict(execution, chinese=chinese),
+    verdict = roles.enforce(out.parsed or roles.fallback_verdict(execution, chinese=chinese),
                             execution, task.retries, chinese=chinese)
     if step:
         if isinstance(step.evidence_id, str):
