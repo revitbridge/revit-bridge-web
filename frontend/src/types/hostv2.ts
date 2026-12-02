@@ -1,4 +1,6 @@
-export type Role = 'analyst' | 'planner' | 'supervisor'
+import type { EXTRA_ROLES, RoleName } from '../config'
+
+export type Role = RoleName | typeof EXTRA_ROLES[number]
 
 /* 'interrupted' never comes from the server: the page sets it on a stage or tool that was
    still open when its turn's stream ended (aborted, broken off). */
@@ -7,6 +9,7 @@ export interface StageEvent {
   role: Role
   model: string
   status: 'start' | 'end' | 'interrupted'
+  receivedAt?: number   // monotonic browser time, when reading a live stream
 }
 
 /* args: the arguments as the model gave them, or, when their JSON text is long,

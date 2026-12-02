@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BridgeApiError } from '../shared/http'
 import { sumUsage } from '../hostv2/trace'
+import { groupTraceEvents, openStages, replyRole } from '../hostv2/trace/events'
+import { parseSseFrame } from '../../api/chat'
 import { canConfirm, coerceLike, createTaskFlow, initialState, interpretationsOf, isGateRefusal, isToolRefusal, NOT_OFFERED, paramsOf, SPEC_ONLY_REPLY, usageOf, type FlowApi } from './flow'
 import type { ExecutionResult, HostEvent, HostRequest, Question, ReconcileResult, TaskSpec } from '../../types/api'
 import type { Mention } from '../../types/hostv2'
@@ -546,6 +548,57 @@ describe('the task flow', () => {
 })
 
 describe('the trace of each reply', () => {
+  it('resumes the planner after review and interrupts both stages on a broken stream', async () => {
+    const frames = [
+      '{"role":"planner","status":"start","model":"large"}',
+      '{"role":"reviewer","status":"start","model":"small"}',
+      '{"role":"reviewer","status":"end","model":"small"}',
+      '{"role":"planner","status":"end","model":"large"}',
+    ].map(data => parseSseFrame('event: stage\ndata: ' + data)!)
+    const snapshots: { active?: string; open: string[]; label: string }[] = []
+    const flow = createTaskFlow({ events: async function* () {
+      for (const event of frames) {
+        yield event
+        const trace = flow.store.getState().bridge.messages.at(-1)!.trace!
+        const open = openStages(trace).map(stage => stage.role)
+        snapshots.push({ active: open.at(-1), open, label: replyRole(trace) })
+      }
+    }, api: fakeApi() })
+    await flow.send('review this')
+    expect(snapshots).toEqual([
+      { active: 'planner', open: ['planner'], label: 'planner' },
+      { active: 'reviewer', open: ['planner', 'reviewer'], label: 'reviewer' },
+      { active: 'planner', open: ['planner'], label: 'planner' },
+      { active: undefined, open: [], label: 'planner' },
+    ])
+    const broken = createTaskFlow({ events: scriptedHost(frames.slice(0, 2)).events, api: fakeApi() })
+    await broken.send('review this')
+    const trace = broken.store.getState().bridge.messages.at(-1)!.trace!
+    expect(openStages(trace)).toEqual([])
+    expect(groupTraceEvents(trace).map(g => [g.stage?.role, g.stage?.status])).toEqual([
+      ['planner', 'interrupted'], ['reviewer', 'interrupted'],
+    ])
+  })
+
+  it('preserves the capture caption and reply trace until late looker delivery updates only the images', async () => {
+    const image = { capture_id: 'plan', view_name: 'Plan', width: 2, height: 1, png_base64: '', context_reason: 'summary' }
+    const look = { type: 'stage', role: 'looker', model: 'vision' } as const
+    const trace = [{ ...look, status: 'start' }, { ...look, status: 'end' }] as const
+    const flow = createTaskFlow({ events: async function* () {
+      yield* trace
+      const before = flow.store.getState().bridge.messages
+      expect(before[0].images?.[0].context_reason).toBe('summary')
+      expect(before.at(-1)?.trace).toEqual(trace)
+      yield parseSseFrame('event: capture_context\ndata: {"states":{"plan":"described"}}')!
+      const after = flow.store.getState().bridge.messages
+      expect(after.at(-1)).toBe(before.at(-1))
+      expect(after[0].images?.[0]).toEqual({ ...image, context_reason: 'described' })
+      yield { type: 'token', text: 'The view shows a wall.' } as const
+    }, api: fakeApi() })
+    flow.store.setState({ bridge: { sessionId: 's', streaming: false, messages: [{ role: 'assistant', content: '', images: [image] }] } })
+    await flow.send('describe the view')
+    expect(flow.store.getState().bridge.messages.at(-1)).toMatchObject({ content: 'The view shows a wall.', trace })
+  })
   const stage = (status: 'start' | 'end'): HostEvent => ({ type: 'stage', role: 'planner', model: 'm-1', status })
   const tool = (id: string, status: 'running' | 'ok' | 'error'): HostEvent =>
     ({ type: 'tool', id, role: 'planner', name: 'query', args: { kind: 'levels' }, status })

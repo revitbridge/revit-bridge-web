@@ -179,6 +179,7 @@ export interface TaskPlan {
 }
 
 export interface ChatMessage {
+  reviewReturn?: { note: string; textOffset: number; cardsBefore: number }
   sketch?: { image: string; view_name: string; lines: number }   // the sketch sent with a user message
   images?: ViewImage[]
   missingTool?: MissingTool
@@ -382,8 +383,15 @@ export interface HostRequest {
   mode?: string    // harness profile name or auto; absent: the host's default
 }
 
+export interface Review {
+  verdict: 'pass' | 'revise'
+  note: string
+  sent_back?: boolean
+}
+
 /* The SSE events of one turn, as chatEvents() yields them. */
 export type HostEvent =
+  | ({ type: 'review' } & Review)
   | ({ type: 'missing_tool' } & MissingTool)
   | { type: 'ask_selection'; ask_id: string; selection: SelectionQuestion }
   | ({ type: 'view_image' } & ViewImage)

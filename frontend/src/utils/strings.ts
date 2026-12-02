@@ -1,7 +1,23 @@
 import { browserLanguage } from './language'
+import { EXTRA_ROLES } from '../config'
 
 const zh: Record<string, string> = {
   "Optimizer": "优化员",
+  "Reviewer": "审稿员",
+  "reviewer": "审稿员",
+  "Scout": "侦察员",
+  "scout": "侦察员",
+  "Looker": "看图员",
+  "looker": "看图员",
+  ", ": "、",
+  "Reviewer: {0}": "审稿员：{0}",
+  "Reviewer's reservation: {0}": "审稿员的保留意见：{0}",
+  "The reviewer sent the card back to the planner: {0}": "审稿员已将任务卡退回给规划员：{0}",
+  "Uses the planner's model unless the host maps this role.": "默认使用规划员的模型，除非宿主为此角色单独指定模型。",
+  "Uses the analyst's model unless the host maps this role.": "默认使用分析员的模型，除非宿主为此角色单独指定模型。",
+  "Runs only when its model can read images and the planner's cannot.": "仅当看图员的模型能读取图像而规划员的模型不能时运行。",
+  "Call {0} · {1} · {2} in / {3} out · {4} ms": "第 {0} 次调用 · {1} · 输入 {2} / 输出 {3} · {4} 毫秒",
+  "{0} ms elapsed": "已用 {0} 毫秒",
   "Optimize text": "优化文字",
   "Text suggestion received.": "已收到文字建议。",
   "Current": "当前",
@@ -825,4 +841,9 @@ const zh: Record<string, string> = {
 export function uiText(english: string, ...values: unknown[]): string {
   const label = browserLanguage() === 'zh' && Object.hasOwn(zh, english) ? zh[english] : english
   return values.length ? label.replace(/\{(\d+)\}/g, (_, i: string) => String(values[Number(i)])) : label
+}
+
+export function roleLabel(role: string, titleCase = false): string {
+  return uiText(titleCase || EXTRA_ROLES.some(extra => extra === role)
+    ? role.charAt(0).toUpperCase() + role.slice(1) : role)
 }

@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { TraceEvent, ToolEvent, UsageEvent } from '../../../types/hostv2'
 import { groupTraceEvents, interruptOpen, mergeToolEvents, sumUsage, truncatedArgs } from './events'
 import TokenPanel from './TokenPanel'
@@ -139,6 +139,61 @@ describe('sumUsage', () => {
 })
 
 describe('TraceTimeline', () => {
+  it.each([
+    ['en', ['analyst', 'Scout', 'Looker', 'planner']],
+    ['zh', ['分析员', '侦察员', '看图员', '规划员']],
+  ] as const)('shows every stage, model, scout tool and token subtotal in run order in %s', (lang, labels) => {
+    vi.stubGlobal('navigator', { languages: [lang] })
+    try {
+      const events: TraceEvent[] = []
+      for (const role of ['analyst', 'scout', 'looker', 'planner'] as const) {
+        const model = 'model-' + role
+        events.push({ type: 'stage', role, model, status: 'start' }, usage({ role, model }))
+        if (role === 'scout') events.push(tool({ role }), tool({ role, status: 'ok' }))
+        events.push({ type: 'stage', role, model, status: 'end' })
+      }
+      const calls = events.filter(e => e.type === 'usage')
+      const timeline = renderToStaticMarkup(<TraceTimeline events={events} />)
+      const tokens = renderToStaticMarkup(<TokenPanel turn={calls} session={calls} />)
+      for (const html of [timeline, tokens]) {
+        const positions = labels.map(label => html.indexOf('>' + label + '<'))
+        expect(positions.every(i => i >= 0)).toBe(true)
+        expect(positions).toEqual([...positions].sort((a, b) => a - b))
+        for (const event of calls) expect(html).toContain(event.model)
+      }
+      expect(timeline.indexOf('>query<')).toBeGreaterThan(timeline.indexOf('>model-scout<'))
+      expect(timeline.indexOf('>query<')).toBeLessThan(timeline.indexOf('>model-looker<'))
+      expect(tokens).toContain('>400</td>')
+      expect(tokens).toContain('>80</td>')
+      expect(tokens).toContain('>4</td>')
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps reviewer repairs inside their stage and resumes the enclosing planner with its own clock', () => {
+    const planner = { type: 'stage', role: 'planner', model: 'plan' } as const
+    const reviewer = { type: 'stage', role: 'reviewer', model: 'check' } as const
+    const events: TraceEvent[] = [
+      { ...planner, status: 'start', receivedAt: 100 }, tool({ id: 'early', name: 'reconcile' }),
+      { ...reviewer, status: 'start', receivedAt: 120 }, usage({ role: 'reviewer', model: 'check' }),
+      usage({ role: 'reviewer', model: 'repair', round: 2 }),
+      { ...reviewer, status: 'end', receivedAt: 170 }, tool({ id: 'late', name: 'propose_spec' }),
+      usage({ model: 'plan-retry', round: 3 }), { ...planner, status: 'end', receivedAt: 300 },
+    ]
+    const [outer, inner] = groupTraceEvents(events)
+    expect(outer.stage?.model).toBe('plan')
+    expect(inner.stage?.model).toBe('check')
+    expect(outer.items.map(e => e.type)).toEqual(['tool', 'group', 'tool', 'usage'])
+    expect(inner.items).toEqual(events.slice(3, 5))
+    const timeline = renderToStaticMarkup(<TraceTimeline events={events} />)
+    expect(timeline).toContain('200 ms elapsed')
+    expect(timeline).toContain('50 ms elapsed')
+    expect(timeline).toMatch(/reconcile.*Reviewer.*Call 2 · repair.*propose_spec.*Call 3 · plan-retry/s)
+    const calls = events.filter(e => e.type === 'usage')
+    const tokens = renderToStaticMarkup(<TokenPanel turn={calls} session={calls} />)
+    expect(tokens).toMatch(/Reviewer<\/th><td data-label="Model">repair<\/td>/)
+    expect(tokens).toContain('300 in / 60 out (3 calls)')
+  })
+
   it('renders nothing for no events or only usage events', () => {
     expect(renderToStaticMarkup(<TraceTimeline events={[]} />)).toBe('')
     expect(renderToStaticMarkup(<TraceTimeline events={[usage()]} />)).toBe('')

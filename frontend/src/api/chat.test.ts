@@ -96,6 +96,30 @@ describe('parseSseFrame', () => {
       .toMatchObject({ input: null, output: 0, cache_read: 0, cache_write: null })
   })
 
+  it.each(['reviewer', 'scout', 'looker', 'optimizer', 'unknown'])('checks the trace role %s on all three frame types', role => {
+    for (const [type, data] of [
+      ['stage', { role, status: 'start', model: 'normal' }],
+      ['tool', { role, id: '1', name: 'query', args: {}, status: 'running' }],
+      ['usage', { role, model: 'repair', round: 2, input: 12, output: 5, ms: 10 }],
+    ] as const) {
+      const event = parseSseFrame(`event: ${type}\ndata: ${JSON.stringify(data)}`)
+      if (role === 'unknown' || role === 'optimizer') expect(event).toBeNull()
+      else expect(event).toMatchObject({ type, ...data })
+    }
+  })
+
+  it('accepts typed review verdicts and drops malformed ones', () => {
+    const parse = (data: unknown) => parseSseFrame('event: review\ndata: ' + JSON.stringify(data))
+    for (const data of [
+      { verdict: 'pass', note: 'Looks good' }, { verdict: 'revise', note: '' },
+      { verdict: 'revise', note: 'Check dimensions', sent_back: true },
+      { verdict: 'revise', note: 'Check dimensions', sent_back: false },
+    ]) expect(parse(data)).toEqual({ type: 'review', ...data })
+    for (const data of [null, [], {}, { note: 'text' }, { verdict: 'accept', note: '' }, { verdict: 'pass' },
+      { verdict: 'pass', note: {} }, { verdict: 'revise', note: '', sent_back: 0 },
+      { verdict: 'revise', note: '', sent_back: 'false' }]) expect(parse(data)).toBeNull()
+  })
+
   it('ignores trace frames it cannot read, and a tool without optional fields has none', () => {
     expect(parseSseFrame('event: stage\ndata: {"role": "boss", "model": "m", "status": "start"}')).toBeNull()
     expect(parseSseFrame('event: stage\ndata: {"role": "planner", "model": "m", "status": "paused"}')).toBeNull()

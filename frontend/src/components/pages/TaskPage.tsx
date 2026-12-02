@@ -55,19 +55,19 @@ export default function TaskPage({ events, support, onDestination, initialTool }
           hiddenCaptures: s.hiddenCaptures.includes(id) ? s.hiddenCaptures.filter(x => x !== id) : [...s.hiddenCaptures, id]
         }))}
         onSelectionAnswer={(id, items) => flow.send(uiText('Selected elements in Revit.'), items, undefined, id)}
-        renderCards={index => <>
-          {state.archived.filter(c => c.message === index).map((c, i) => <SpecCard key={i} archived
+        renderCards={index => [
+          ...state.archived.filter(c => c.message === index).map((c, i) => <SpecCard key={i} archived
             proposal={c.proposal} confirmation={c.confirmation} execution={c.execution}
             confirming={false} canConfirm={false} confirmErrors={[]}
-            onConfirm={() => {}} onToggleInterpretation={() => {}} />)}
-          {state.cardMessage === index && state.proposal && <SpecCard proposal={state.proposal}
+            onConfirm={() => {}} onToggleInterpretation={() => {}} />),
+          state.cardMessage === index && state.proposal && <SpecCard key="active" proposal={state.proposal}
             canConfirm={canConfirm(state)} confirming={state.confirming} running={state.running}
             execution={state.execution} confirmation={state.confirmation} confirmErrors={state.confirmErrors}
             onRetryReport={state.proposal.planStep && !state.proposal.ended && state.confirmation?.used
               && state.execution && !state.reported && !state.bridge.streaming ? flow.report : undefined}
             onConfirm={flow.confirmAndRun} onToggleInterpretation={flow.toggleInterpretation}
-            onTamper={flow.demoTamper} />}
-        </>}
+            onTamper={flow.demoTamper} />,
+        ]}
         onSend={(t, picked, selection, sketch) => flow.send(t, picked, undefined, undefined, selection, sketch)} sketching onAnswer={flow.answer} onReset={() => flow.reset()} disabled={busy}
         placeholder={uiText("For example, place a structural column at (3000, 3000).")}
         hint={uiText("The model sees the snapshot and the packs. It asks what it cannot know, then adds a spec card to its reply. Type @ to pick a level, type, link or selected Revit element. The host verifies each pick against the open model.")}
