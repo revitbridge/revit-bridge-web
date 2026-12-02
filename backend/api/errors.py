@@ -131,6 +131,12 @@ def install(app: FastAPI) -> None:
         if request.url.path == "/api/chat" and isinstance(exc.body, dict) and (
                 "capture" in exc.body or "hidden_captures" in exc.body or "sketch" in exc.body):
             return JSONResponse(status_code=422, content={"error": "invalid_args"})
+        if request.url.path == "/api/chat":
+            for error in exc.errors():
+                if error["type"] == "string_unicode" and tuple(error["loc"]) == ("body", "message"):
+                    # The default 422 echoes the rejected string, which cannot be encoded as UTF-8.
+                    detail = {k: error[k] for k in ("type", "loc", "msg")}
+                    return JSONResponse(status_code=422, content={"detail": [detail]})
         if request.url.path == "/api/v1/settings/models" or request.url.path.startswith("/api/v1/settings/models/"):
             from backend.config import get_settings
             settings = get_settings()

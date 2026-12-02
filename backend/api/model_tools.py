@@ -52,6 +52,7 @@ from backend.api.bridge import (
 from backend.selection import uses_current_selection
 from backend.api.direct_reads import reserve_direct_run, selection_for_card, try_read
 from backend.api.errors import ApiError
+from backend.llm import clean_surrogates
 from backend.mention_check import mention_errors
 from backend.session import Session
 from backend.questions import DesignerForm, SelectionQuestion
@@ -238,7 +239,9 @@ def parse_arguments(raw: str) -> dict | None:
         value = json.loads(raw)
     except ValueError:
         return None
-    return value if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        return None
+    return clean_surrogates(value) if r"\u" in raw else value
 
 
 async def call_tool(name: str, arguments: dict, session: Session) -> ToolOutcome:

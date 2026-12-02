@@ -177,7 +177,7 @@ from backend.workflow_run import catalogue as workflow_catalogue
 from backend.config import ROLES_ANALYST as MODE_ROLES_ANALYST, SINGLE as MODE_SINGLE, get_settings
 from backend.config_file import SHOWN_ENTRY_MAX
 from backend.captures import Capture
-from backend.harness.handoffs import has_host_marker, quote_marked_json
+from backend.harness.handoffs import handoff_json, has_host_marker, quote_marked_json
 from backend.harness.profiles import BUILTINS, REQUEST_MODES, HarnessProfile
 from backend.harness.spec import REGISTRY, WORKBENCH_LINE, RoleSpec
 from backend import llm as llm_client
@@ -849,9 +849,7 @@ class Turn:
         plan = self.session.plan if self.bridge else None
         if plan and plan.current:
             index = next(i for i in range(len(context) - 1, -1, -1) if context[i]["role"] == "user")
-            data = json.dumps(plan.context(), ensure_ascii=False)
-            if has_host_marker(data):
-                data = quote_marked_json(plan.context())
+            data = handoff_json(plan.context())
             instruction = ("Judge only the current step. If it completes the final unfinished step, "
                            "summarize every step in the final report." if role == roles.SUPERVISOR else
                            "Use the original request, verified form answers and previous results throughout the plan.")
@@ -1189,8 +1187,8 @@ class Turn:
                         release = proposal_checkpoint(self.session)
                         before_proposal()
                     reply = tool_message(call, outcome.result)
-                    if call.name == "list_tools" and has_host_marker(reply["content"]):
-                        reply["content"] = quote_marked_json(outcome.result)
+                    if call.name == "list_tools":
+                        reply["content"] = handoff_json(outcome.result, reply["content"])
                 except Exception as exc:
                     # The turn fails as before; the row still closes. The browser gets the
                     # exception's type only - its text (paths, internals) goes to the log.
@@ -1750,10 +1748,7 @@ async def chat(req: ChatRequest, request: Request,
         text = "Designer wrote: " + quote_marked_json(text)
     if verified:
         block = {"ask_id": pending["ask_id"], "items": verified}
-        serialized = json.dumps(block, ensure_ascii=False)
-        if has_host_marker(serialized):
-            serialized = quote_marked_json(block)
-        text += f"\n\n{roles.ANSWERS_PREFIX} {serialized}"
+        text += f"\n\n{roles.ANSWERS_PREFIX} {handoff_json(block)}"
     observed = req.current_selection if req.message else None
     picks, implicit_ids, reference = await message_picks(req.mentions or [], observed)
     if picks is not None:

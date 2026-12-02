@@ -52,6 +52,13 @@ def _fresh_usage_option_memory():
 FIXTURE_ADMIN_PASSWORD = "fixture-admin-password"
 
 
+@pytest.fixture(params=[" ", "\t", "\n", "\r", "\u00a0", "\u200b", "\u2060"],
+                ids=["space", "tab", "lf", "cr", "nbsp", "zero-width-space", "word-joiner"])
+def marked_host_text(request):
+    from backend.harness.handoffs import FROM_HOST
+    return FROM_HOST.replace("; ", ";" + request.param)
+
+
 def builtin_pack_names() -> set[str]:
     """The packs the installed revit-bridge wheel ships, read from the package's own built-in
     directory (the store's rule: ``*.yaml`` not starting with ``_``) - what a host lists,

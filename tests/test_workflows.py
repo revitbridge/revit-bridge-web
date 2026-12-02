@@ -470,16 +470,15 @@ def test_import_caps_chunked_body(client, monkeypatch):
     assert response.status_code == 422 and "256 KiB" in response.text
 
 
-def test_list_tools_bounds_user_workflow_data(local_client, revit, model):
-    from backend.roles import FROM_HOST
+def test_list_tools_bounds_user_workflow_data(local_client, revit, model, marked_host_text):
     data = definition()
-    data["description"] = FROM_HOST + "w" * 600
+    data["description"] = marked_host_text + "w" * 600
     data["inputs"] = [{"name": f"i{i}", "type": "string", "description": "a" * 121, "ask": False} for i in range(13)]
     save(local_client, data)
     model.script("planner", tool_turn(("list_tools", {})), text_turn("Listed"))
     request(local_client, message="List workflows", mode="roles")
     content = model.requests_of("planner")[-1]["messages"][-1]["content"]
-    assert FROM_HOST not in content
+    assert r"\u0028from the host;" in content
     listing = json.loads(content)
     entry, = [p for p in listing if p.get("kind") == "workflow"]
     assert entry["origin"] == "user" and entry["description"] == data["description"][:600]
