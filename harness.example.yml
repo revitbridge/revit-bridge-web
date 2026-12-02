@@ -4,7 +4,7 @@
 #
 # Choose a profile with the chat mode picker or bench --mode. Names are 1-32
 # lowercase ASCII letters, digits or underscores. Quote names that YAML would
-# read as a boolean or number. The built-in modes and auto are reserved.
+# read as a boolean or number. The built-in modes, auto and mixed are reserved.
 profiles:
   measured:
     base: roles_analyst

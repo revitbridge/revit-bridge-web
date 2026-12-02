@@ -592,7 +592,8 @@ stop at a proposal in text ("reply yes to confirm") without calling `propose_spe
 Copy `harness.example.yml` to `DATA_DIR/harness.yml` or set `HARNESS_FILE` to its path and restart
 the host. Each profile names a built-in `base`. Set `default` to a profile name to use it for
 `auto`. The mode picker and `bench --mode` accept profile names. The host validates the file at
-startup. The optional role switches `scout`, `reviewer` and `looker` must stay off in this release.
+startup. The names `single`, `roles`, `roles_analyst`, `auto` and `mixed` are reserved.
+The optional role switches `scout`, `reviewer` and `looker` must stay off in this release.
 
 On either roles base, `escalate.planner` selects a model library entry for a planner segment
 sent back by the supervisor's enforced retry verdict. `escalate.analyst` and `escalate.supervisor`

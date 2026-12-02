@@ -1,7 +1,9 @@
+import pytest
+
 from backend.log_store import get_log_store
 from backend.session import get_session_store
-from tests.fake_model import json_turn, text_turn
-from tests.test_auto_run import rotate_turn
+from tests.fake_model import json_turn, text_turn, tool_turn
+from tests.test_auto_run import BRIEF, rotate_turn, simulated_wall_counter, wall
 from tests.test_chat_modes import model
 from tests.test_deploy_mode import LOCAL
 from tests.test_harness_profiles import write_harness
@@ -9,6 +11,15 @@ from tests.test_host_loop import sse
 from tests.test_provider_compat import ENTRY_OWN, HEAD, LIMIT, keys, models_text, write_models
 from tests.test_roles import FAILED
 from tests.test_selection_capture import PNG
+
+
+AUTO_RUN_STATE = {
+    "en": ("The host ran this step itself. The page keeps the result (evidence {evidence}) as it received it. "
+           "The report is missing. Your next message will only trigger the host's report. "
+           "Send your next request after the report appears."),
+    "zh": ("宿主已自行执行此步骤。页面按原样保留了执行结果（证据 {evidence}）。执行报告尚未生成。"
+           "你发送下一条消息时，宿主会补上报告。该消息只用于触发报告。请等报告出现后再发送新的请求。"),
+}
 
 
 def test_planner_retry_request_with_and_without_vision(local_env, keys, tmp_path, make_client, model):
@@ -36,20 +47,30 @@ def test_planner_retry_request_with_and_without_vision(local_env, keys, tmp_path
     assert escalated == {**normal, "model": "small-model", "messages": history}
 
 
-def test_auto_run_supervisor_output_limit_notice(local_env, keys, tmp_path, make_client, model, revit):
+@pytest.mark.parametrize("planned", [False, True], ids=["single-step", "plan"])
+def test_auto_run_supervisor_output_limit_notice(local_env, keys, tmp_path, make_client, model, revit, planned):
     write_models(tmp_path, models_text(small=", max_tokens: 512", roles="planner: main, supervisor: small"))
     client = make_client(**LOCAL, raise_server_exceptions=False)
     session = get_session_store().get_or_create()
-    model.script("planner", rotate_turn(element_ids="93,94"))
+    if planned:
+        simulated_wall_counter(revit)
+        message = BRIEF
+        steps = [{"id": k, "title": k, "tool": "create_wall"} for k in ("first", "next")]
+        model.script("planner", tool_turn(("set_plan", {"steps": steps})), wall("first"))
+    else:
+        message = "Rotate them, angle=90, element_ids=93,94"
+        model.script("planner", rotate_turn(element_ids="93,94"))
     model.script("supervisor", LIMIT)
     client.post("/api/chat", json={"mode": "roles", "run": "auto", "session_id": session.session_id,
-                                   "message": "Rotate them, angle=90, element_ids=93,94"})
+                                   "message": message})
 
-    _, receipt = session.pending_auto_receipt
+    if planned:
+        assert session.plan.auto_receipt_pending and session.pending_auto_receipt is None
+        receipt = session.plan.receipt
+    else:
+        _, receipt = session.pending_auto_receipt
     assert receipt["success"]
-    state = (f"The run you reported and its result (evidence {receipt['evidence_id']}) stay as the page received them. "
-             "The supervisor's report on it is missing, and the planner has not been told of this run: "
-             "say what it did in your next message.")
+    state = AUTO_RUN_STATE["en"].format(evidence=receipt["evidence_id"])
     # An output limit during the inline report reaches the interaction log as a stream error.
     row, = get_log_store().query(module="chat")["items"]
     assert row["status"] == " ".join(("error:", HEAD.format(role="supervisor", model="small-model", limit="max_tokens 512"),

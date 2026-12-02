@@ -164,6 +164,7 @@ from backend.api.direct_reads import selection_record
 from backend.selection import SELECTION_WRITERS
 from backend.workflow_run import catalogue as workflow_catalogue
 from backend.config import ROLES_ANALYST as MODE_ROLES_ANALYST, SINGLE as MODE_SINGLE, get_settings
+from backend.config_file import SHOWN_ENTRY_MAX
 from backend.harness.profiles import BUILTINS, REQUEST_MODES, HarnessProfile
 from backend.harness.spec import REGISTRY, WORKBENCH_LINE, RoleSpec
 from backend import llm as llm_client
@@ -659,6 +660,21 @@ class Turn:
     def limit_state(self, role: str) -> str:
         """What the designer still has after a used-up limit, read from what this turn did: the last
         card it sent (ready to confirm or not), the run it reports; the page keeps both as they are."""
+        plan = self.session.plan
+        if self.bridge and self.execution is not None and (
+            self.session.pending_auto_receipt
+            or (plan and plan.current and plan.auto_receipt_pending and plan.receipt is not None)
+        ):
+            evidence = self.execution.get("evidence_id")
+            has_evidence = isinstance(evidence, str) and bool(evidence)
+            if self.session.chinese:
+                where = f"（证据 {evidence}）" if has_evidence else ""
+                return (f"宿主已自行执行此步骤。页面按原样保留了执行结果{where}。执行报告尚未生成。"
+                        "你发送下一条消息时，宿主会补上报告。该消息只用于触发报告。请等报告出现后再发送新的请求。")
+            where = f" (evidence {evidence})" if has_evidence else ""
+            return (f"The host ran this step itself. The page keeps the result{where} as it received it. "
+                    "The report is missing. Your next message will only trigger the host's report. "
+                    "Send your next request after the report appears.")
         if self.session.chinese:
             if self.execution is not None:
                 return "页面保留了执行结果，可以在下一条消息中说明执行情况。"
@@ -706,7 +722,8 @@ class Turn:
             return
         notice = (f"本轮已达到预算上限（{item} = {value}）。" if self.session.chinese
                   else f"Turn budget reached ({item} = {value}).")
-        raise TurnBudgetError(f"{notice} {self.limit_state(role)}")
+        gap = "" if self.session.chinese else " "
+        raise TurnBudgetError(f"{notice}{gap}{self.limit_state(role)}")
 
     async def escalation_target(self, role: str, normal: ModelTarget) -> ModelTarget:
         entry = self.profile.escalate.get(role)
@@ -719,8 +736,9 @@ class Turn:
         if target and target.llm.configured:
             return target
         if role not in self.warned_roles:
+            label = entry if len(entry) <= SHOWN_ENTRY_MAX else "<entry not shown>"
             _log.warning("Harness profile %s: %s escalation entry %s unavailable; using the role's normal model",
-                         self.mode, role, entry)
+                         self.mode, role, label)
             self.warned_roles.add(role)
         return normal
 

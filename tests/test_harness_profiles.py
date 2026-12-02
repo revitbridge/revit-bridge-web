@@ -60,7 +60,7 @@ def test_invalid_file_refuses_start(env, tmp_path, make_client, body, problem):
     assert SECRET not in str(error.value)
 
 
-@pytest.mark.parametrize("name", [*ALL, "", "aa-aa", "AB", "a" * 33, 42, "\u00e9"])
+@pytest.mark.parametrize("name", [*ALL, "mixed", "", "aa-aa", "AB", "a" * 33, 42, "\u00e9"])
 def test_invalid_and_reserved_names(tmp_path, name):
     path = write_harness(tmp_path, {name: {"base": SECRET}})
     with pytest.raises(ConfigError, match="name of profile 1") as error:

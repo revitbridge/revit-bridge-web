@@ -39,7 +39,7 @@ import httpx
 import yaml
 
 from .metrics import TOKEN_FIELDS, compare_exit_code, compare_runs
-from .runner import CONFIRM_POLICIES, FEEDBACK_ONCE, mode_name, run_bench, run_labels
+from .runner import CONFIRM_POLICIES, FEEDBACK_ONCE, MODE_NAME, mode_name, run_bench, run_labels
 
 LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 REQUIRE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -226,7 +226,9 @@ def print_results(result: dict) -> None:
     summary = result["summary"]
     repeat = result["repeat"]
     chat = result.get("chat") or {}
-    how = MODE_NAMES.get(chat.get("host"), "unknown (not reported by the host)")
+    host = chat.get("host")
+    how = (MODE_NAMES.get(host, host) if isinstance(host, str) and MODE_NAME.fullmatch(host)
+           else "unknown (not reported by the host)")
     seen = ", ".join(chat.get("roles_seen") or []) or "none"
     ran = ", ".join(chat.get("modes_seen") or []) or "not reported"
     print(f"Label {result['label']}  repeats {repeat}  mode {result['mode']}  chat mode {result.get('chat_mode', 'auto')}"

@@ -143,8 +143,9 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   `Turn.profile.base` for behavior. With the bridge disabled, use the built-in single profile.
   A planner retry after an enforced supervisor verdict and a JSON role's one repair may use
   `models_file.resolve_entry`. A workflow step or a continuation after done uses its usual target.
-  The repair stays inside the open stage. Usage records the actual model. Output exhaustion
-  ends the turn immediately.
+  An escalated repair stays in the open stage, whose events keep the role's normal model, while
+  the `usage` event and `llm_calls` row record the model used for the call.
+  Output exhaustion ends the turn immediately.
 - `Turn.loop` checks the profile budget immediately before dispatch. The round counter and
   monotonic time from turn creation cover all roles, repairs, and auto-run reports in one SSE
   stream. A reached limit closes the stage and emits the localized error with the retained state.

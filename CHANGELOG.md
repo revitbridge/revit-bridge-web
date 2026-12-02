@@ -14,9 +14,10 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Changed
 
-- When an auto-run report reaches a turn budget or model output limit, the notice
-  identifies the retained execution result. If the supervisor stopped, the English
-  notice also gives the evidence ID when available and says the planner has not seen the result.
+- A budget stop during an auto-run report sends an `error` event on the stream.
+  The notice identifies the retained result and explains how to trigger the missing report.
+  A model output limit during an auto-run report still breaks off the stream and
+  writes its notice to the interaction log.
 
 ## [0.2.0] - 2026-11-27
 

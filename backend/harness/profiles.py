@@ -10,6 +10,7 @@ SINGLE, ROLES, ROLES_ANALYST = "single", "roles", "roles_analyst"
 CHAT_MODES = (SINGLE, ROLES, ROLES_ANALYST)
 AUTO = "auto"
 REQUEST_MODES = (AUTO, *CHAT_MODES)
+RESERVED_PROFILE_NAMES = (*REQUEST_MODES, "mixed")
 PROFILE_NAME = re.compile(r"[a-z0-9_]{1,32}")
 
 
@@ -110,7 +111,7 @@ def parse_harness(data, path: Path) -> Harness:
         for i, (name, raw) in enumerate(root["profiles"].items(), 1):
             if not isinstance(name, str) or not PROFILE_NAME.fullmatch(name):
                 problems.append(f"profiles: the name of profile {i} must be 1-32 lowercase ASCII letters, digits or '_'")
-            elif name in REQUEST_MODES:
+            elif name in RESERVED_PROFILE_NAMES:
                 problems.append(f"profiles: the name of profile {i} is reserved")
             else:
                 profiles[name] = _profile(name, f"profiles.{entry_label(name, i)}", raw, problems)

@@ -9,7 +9,8 @@ from tests.fake_model import json_turn, text_turn, tool_turn
 from tests.test_auto_run import rotate_turn
 from tests.test_chat_modes import ADMIN, host, model
 from tests.test_harness_profiles import write_harness
-from tests.test_host_loop import HEADERS, events, sse
+from tests.test_harness_report import AUTO_RUN_STATE
+from tests.test_host_loop import HEADERS, events, sse, tokens
 from tests.test_model_settings import GROUP
 from tests.test_models_file import MIXED, keys, write_models
 from tests.test_multi_step import execute, request, start
@@ -71,8 +72,10 @@ def test_done_continues_the_plan_without_escalation(env, tmp_path, model, writes
         ("supervisor", "fake-1"), ("planner", "fake-1")]
 
 
-@pytest.mark.parametrize("entry", ["Studio", "gone", "nokey"])
-def test_json_repair_uses_saved_entry_or_warns_and_falls_back(env, tmp_path, model, caplog, entry):
+@pytest.mark.parametrize("entry,label", [
+    ("Studio", None), ("gone", "gone"), ("n" * 16, "n" * 16), ("n" * 17, "<entry not shown>"),
+])
+def test_json_repair_uses_saved_entry_or_warns_and_falls_back(env, tmp_path, model, caplog, entry, label):
     write_harness(tmp_path, {"inspect": {"base": "roles_analyst", "escalate": {"analyst": entry}}}, default="inspect")
     client = host(env, local=True)
     if entry != "gone":
@@ -90,11 +93,11 @@ def test_json_repair_uses_saved_entry_or_warns_and_falls_back(env, tmp_path, mod
     assert [r["model"] for r in get_log_store().calls_of_session(response.headers["X-Session-Id"])] == names
     assert [(s["status"], s["model"]) for s in events(frames, "stage")] == [("start", "fake-1"), ("end", "fake-1")]
     warnings = [r.getMessage() for r in caplog.records if "escalation entry" in r.getMessage()]
-    if entry == "Studio":
+    if label is None:
         assert warnings == []
     else:
         warning, = warnings
-        assert all(n in warning for n in ("inspect", "analyst", entry))
+        assert warning == f"Harness profile inspect: analyst escalation entry {label} unavailable; using the role's normal model"
         assert GROUP["base_url"] not in warning and GROUP["api_key"] not in warning
 
 
@@ -143,15 +146,40 @@ def test_seconds_checked_between_calls(env, tmp_path, model, monkeypatch):
     assert model.roles == ["single"]
 
 
-def test_budget_includes_auto_execution_report(env, tmp_path, model, revit):
+@pytest.fixture(params=["en", "zh"])
+def stopped_auto_report(env, tmp_path, model, revit, request):
     write_harness(tmp_path, {"short": {"base": "roles", "budget": {"model_calls": 1}}}, default="short")
     client = host(env, local=True)
     model.script("planner", rotate_turn(element_ids="93,94"))
-    response = client.post("/api/chat", headers=HEADERS,
+    response = client.post("/api/chat", headers={**HEADERS, "Accept-Language": request.param},
                            json={"message": "Rotate them, angle=90, element_ids=93,94", "run": "auto"})
+    return client, response, request.param
+
+
+def test_budget_includes_auto_execution_report(stopped_auto_report, model):
+    _, response, language = stopped_auto_report
     frames = sse(response.text)
-    assert events(frames, "execution")[0]["success"]
+    receipt, = events(frames, "execution")
+    assert receipt["success"]
     assert events(frames, "stage")[-1]["role"] == "supervisor"
     assert [e for e, _ in frames][-2:] == ["stage", "error"]
-    assert "model_calls = 1" in frames[-1][1]["detail"] and "run you reported" in frames[-1][1]["detail"]
+    head = "Turn budget reached (model_calls = 1)." if language == "en" else "本轮已达到预算上限（model_calls = 1）。"
+    gap = " " if language == "en" else ""
+    assert frames[-1][1]["detail"] == f"{head}{gap}" + AUTO_RUN_STATE[language].format(evidence=receipt["evidence_id"])
     assert model.roles == ["planner"] and len(events(frames, "usage")) == 1
+
+
+def test_next_message_triggers_only_the_pending_auto_report(stopped_auto_report, model):
+    client, response, _ = stopped_auto_report
+    stopped = sse(response.text)
+    assert stopped[-1][0] == "error"
+    receipt, = events(stopped, "execution")
+    message = "Count the doors on level three."
+    report = "The host rotated the two elements."
+    model.script("supervisor", json_turn({"verdict": "done", "report": report}))
+    _, replay = request(client, session_id=response.headers["X-Session-Id"], message=message)
+    assert replay[0] == ("execution", receipt)
+    assert tokens(replay) == report
+    assert replay[-1][0] == "done"
+    assert model.roles == ["planner", "supervisor"]
+    assert message not in json.dumps(model.requests)
