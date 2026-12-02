@@ -66,7 +66,7 @@
 .context-section .helper-text { line-height: 1.6; }
 .spec-card.card,.inline-form,.selection-watch,.task-plan,.chat-capture { padding: var(--s4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
 .spec-card.card { box-shadow: none; padding: var(--s4); border-top: 3px solid var(--accent); }
-.card-review { min-width: 0; max-width: 100%; margin: 0; font-size: var(--sm); color: var(--faint); overflow-wrap: anywhere; }
+.card-review { position: relative; min-width: 0; max-width: 100%; margin: 0; font-size: var(--sm); color: var(--faint); overflow-wrap: anywhere; }
 .card-review summary { list-style-position: inside; cursor: pointer; }
 .card-review > .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .card-review details[open] > summary .review-teaser { display: none; }

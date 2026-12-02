@@ -44,6 +44,10 @@ it.each([
   document.body.append(bubble)
   try {
     const teaser = summary.querySelector('span')!
+    // The hidden status line is positioned inside the note, not against the chat card outside
+    // the scroller (that stretched the page's scroll height).
+    expect(getComputedStyle(status).position).toBe('absolute')
+    expect(getComputedStyle(status.parentElement!).position).toBe('relative')
     expect(getComputedStyle(teaser).display).not.toBe('none')
     summary.click()
     expect(details.open).toBe(true)
