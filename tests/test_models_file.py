@@ -148,6 +148,9 @@ def conversation(client, recorder: Recorder, headers: dict) -> list:
 
 # -- no file: as before -----------------------------------------------------------------
 
+# Each conversation compared below takes a snapshot; its duration also counts in the tool
+# event's "size", so the tests that compare conversations pin it (tests/conftest.py).
+@pytest.mark.usefixtures("steady_snapshot_clock")
 def test_without_a_file_the_requests_and_the_stream_are_the_same_as_before(revit, make_client, env, recorder,
                                                                            monkeypatch):
     """No models file: the same model requests and SSE frames as the route's own resolution
@@ -181,6 +184,7 @@ def test_without_a_file_the_requests_and_the_stream_are_the_same_as_before(revit
                                  "tools", "tool_choice"}
 
 
+@pytest.mark.usefixtures("steady_snapshot_clock")
 def test_one_entry_for_every_role_sends_what_the_same_environment_sends(revit, make_client, env, keys, recorder,
                                                                          tmp_path):
     """A file whose one entry is LLM_*'s endpoint, model and key: the model sees the same
