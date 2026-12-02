@@ -988,8 +988,10 @@ def test_mode_goes_with_every_chat_request_and_is_recorded():
     assert [payload["mode"] for payload, _ in host.requests] == ["roles", "roles"]
     assert result["chat_mode"] == "roles" and result["confirm_policy"] == "never"
     assert result["chat"]["modes_seen"] == ["roles"] and result["runs"][0]["tasks"][0]["modes"] == ["roles"]
-    with host.client() as client, pytest.raises(ValueError, match="mode must be one of"):
-        run_bench(client, BASE, "md2", [task()], mode="fast")
+    with FakeHost([response(("", "ok"))]).client() as client:
+        assert run_bench(client, BASE, "md2", [task()], mode="fast")["chat_mode"] == "fast"
+        with pytest.raises(ValueError, match="mode must be 1-32"):
+            run_bench(client, BASE, "md2", [task()], mode="Fast!")
     with host.client() as client, pytest.raises(ValueError, match="confirm must be one of"):
         run_bench(client, BASE, "md3", [task()], confirm="always")
 
@@ -1055,7 +1057,8 @@ def test_cli_mode_and_confirm(cli_host, tmp_path, capsys):
     timeout = cli_host["options"][0]["timeout"]
     assert args.timeout == 1260.0 and isinstance(timeout, httpx.Timeout)
     assert (timeout.read, timeout.connect) == (1260.0, 15.0)
-    for wrong in (["--mode", "fast"], ["--confirm", "always"]):
+    assert cli.build_parser().parse_args(["run", "--label", "x", "--mode", "fast"]).mode == "fast"
+    for wrong in (["--mode", "Fast!"], ["--confirm", "always"]):
         with pytest.raises(SystemExit):
             cli.build_parser().parse_args(["run", "--label", "x", *wrong])
 

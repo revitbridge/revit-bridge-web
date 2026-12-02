@@ -38,8 +38,8 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   `mentions` (the designer's picks) are checked with the package's `resolve_mentions` before any
   model call (`event: mentions` first; the verified ones as the package's `mention_block` after the
   designer's words, kept on the session). The request's `mode` (`single`, `roles`, `roles_analyst`,
-  `auto`) picks how the turn runs: `WebSettings.resolve_chat_mode` (a local host honours it, a cloud
-  host only with the admin token; else `chat_mode_default`: `roles`, or `single` with
+  `auto` or a harness profile name) picks how the turn runs: `WebSettings.resolve_chat_mode` (a local host honours it, a cloud
+  host only with the admin token; else `chat_mode_default`: the harness default if set, otherwise `roles`, or `single` with
   `LLM_SINGLE_MODEL=1`, `roles_analyst` with `ROLES_ANALYST=on`); `Turn.mode` goes on the turn's
   first `stage` event and every `llm_calls` row. With the roles the turn runs in role segments (`Turn.loop`,
   one per role; `message_roles`: the analyst (mode `roles_analyst`), then the planner for `query` / `tool`;
@@ -99,6 +99,9 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   package role, host lines, tools, output format, parser, tool-round limit, streaming, history and
   inheritance in a `RoleSpec` in `REGISTRY`. `Turn.run_role` uses the spec to call `Turn.loop` for
   each chat role and repair an invalid JSON hand-off once.
+  `profiles.py` reads `harness.yml`, defines the built-in and file profiles, and publishes the
+  profile catalogue in `/config.json` under `features.harness`. `backend/config_file.py` reads
+  deployment YAML for both the harness and models files.
 - `backend/api/usage.py` - `GET /api/usage`, `/api/usage/runs` (totals per run label, the run's chat `mode` (`mixed` for more than one), and `by_role`: the same per role and model): the `llm_calls` rows read back.
 - `backend/workflow_text.py` serves `POST /api/v1/bridge/workflows/optimize-text` in `backend/api/workflows.py` by sending draft wording, step identifiers, labels and parameter names to the optimizer and returning suggestions for review.
 - `backend/sketches.py` keeps plan and orthographic 3D capture frames per device for 30 minutes in the bounded `SketchStore`. The page receives the view kind and available levels. The frame stays on the host. `bridge.py` passes the strokes and optional projection level to `revit_bridge.sketch`. `chat.py` resolves them again and appends `sketch_block`. A picture validated by `checked_png` joins the session captures after the turn lock is acquired and is available to the planner on that turn. `components/task/SketchPad.tsx` and `sketch.ts` display the package's open or closed lines and snap targets.
@@ -127,10 +130,25 @@ with `tests/fake_model.py` `RoleScriptedModel` answering each role from its own 
   does not expose, add it to the package (PR there), never reimplement it here.
 - The frontend reads `/config.json` (`apiBase`, `wsBase`, `features`) at runtime. No
   `VITE_API_BASE_URL` or any other build-time address.
-- Every model call goes through `models_file.resolve(role, headers)`. A page selection chooses the
+- Every role gets its normal target from `models_file.resolve(role, headers)`. A page selection chooses the
   entry's endpoint, model, key and provider options ahead of the deployment defaults, saved groups
   and browser headers. A file entry wins a duplicate name. An optimizer without a selection or
   file mapping inherits the planner's resolution.
+- Read `HARNESS_FILE` (default `DATA_DIR/harness.yml`) once at startup. A missing default file
+  leaves the built-ins in effect. A missing explicit file, aliases, duplicate keys, unknown fields,
+  invalid values and enabling an unimplemented role refuse startup. Diagnostics identify the
+  file, field and problem and omit values. Keep extra role names out of `ALL_ROLES` and `REGISTRY`
+  until their implementations exist.
+- `Turn.mode` is the profile name on the first stage event and every call row. Branch on
+  `Turn.profile.base` for behavior. With the bridge disabled, use the built-in single profile.
+  A planner retry after an enforced supervisor verdict and a JSON role's one repair may use
+  `models_file.resolve_entry`. A workflow step or a continuation after done uses its usual target.
+  An escalated repair stays in the open stage, whose events keep the role's normal model, while
+  the `usage` event and `llm_calls` row record the model used for the call.
+  Output exhaustion ends the turn immediately.
+- `Turn.loop` checks the profile budget immediately before dispatch. The round counter and
+  monotonic time from turn creation cover all roles, repairs, and auto-run reports in one SSE
+  stream. A reached limit closes the stage and emits the localized error with the retained state.
 - With an absent or missing selection, environment keys take precedence over the private
   `secrets.json` store for the same endpoint. Eligible browser headers fill remaining fields.
   `backend/model_settings.py` writes user-only files atomically under `REVIT_BRIDGE_WEB_HOME`

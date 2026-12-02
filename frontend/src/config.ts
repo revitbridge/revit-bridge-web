@@ -18,10 +18,11 @@ export type LibraryEntry = { name: string; model: string; source: 'file' | 'save
 
 /* How the chat runs a request (components/task/chatMode.ts): auto is the host's default. */
 export const CHAT_MODES = ['auto', 'single', 'roles', 'roles_analyst'] as const
-export type ChatMode = typeof CHAT_MODES[number]
-export type ResolvedMode = Exclude<ChatMode, 'auto'>
+export type ChatMode = string
+export type ResolvedMode = string
 
 export interface RuntimeFeatures {
+  harness?: { profiles: { name: string; base: string; roles: string[] }[]; roles: string[] }
   runModes?: ('confirm' | 'auto')[]
   authoring?: boolean
   autoRun?: { max_steps: number; excluded_tools: string[] }
@@ -56,17 +57,10 @@ const DEFAULTS: RuntimeConfig = {
   },
 }
 
-const isChatMode = (value: unknown): value is ChatMode =>
-  typeof value === 'string' && (CHAT_MODES as readonly string[]).includes(value)
-
-/* features.chatModes as the host wrote it: the known modes, each once, in the host's order. */
-function readChatModes(raw: unknown): ChatMode[] {
+/* Intersect the caller's choices with the built-ins and the host's profile catalogue. */
+function readChatModes(raw: unknown, names: Set<string>): ChatMode[] {
   if (!Array.isArray(raw)) return []
-  return [...new Set(raw.filter(isChatMode))]
-}
-
-function readChatModeDefault(raw: unknown): ResolvedMode | null {
-  return isChatMode(raw) && raw !== 'auto' ? raw : null
+  return [...new Set(raw.filter((mode): mode is string => names.has(mode)))]
 }
 
 /* features.models as the host wrote it: a text name per role, anything else (an older host
@@ -155,6 +149,13 @@ export function parseRuntimeConfig(body: string, contentType = ''): RuntimeConfi
   }
   const data = JSON.parse(body)
   const features = { ...DEFAULTS.features, ...(data.features || {}) }
+  const names = new Set<string>(CHAT_MODES)
+  if (features.harness) {
+    const profiles = Array.isArray(features.harness.profiles) ? features.harness.profiles : []
+    features.harness = { ...features.harness, profiles: profiles.filter((p: { name?: string; base?: string } | null) =>
+      typeof p?.name === 'string' && /^[a-z0-9_]{1,32}$/.test(p.name) && p.base && p.base !== 'auto' && names.has(p.base)) }
+    for (const profile of features.harness.profiles) names.add(profile.name)
+  }
   return {
     apiBase: String(data.apiBase || '').replace(/\/+$/, ''),
     wsBase: String(data.wsBase || '').replace(/\/+$/, ''),
@@ -166,7 +167,8 @@ export function parseRuntimeConfig(body: string, contentType = ''): RuntimeConfi
       modelLibrary: readLibrary(features.modelLibrary), modelSelection: readSelection(features.modelSelection),
       roles: features.roles === true,
       runModes: Array.isArray(features.runModes) && features.runModes.includes('auto') ? ['confirm', 'auto'] : ['confirm'],
-      chatModes: readChatModes(features.chatModes), chatModeDefault: readChatModeDefault(features.chatModeDefault),
+      chatModes: readChatModes(features.chatModes, names),
+      chatModeDefault: names.has(features.chatModeDefault) && features.chatModeDefault !== 'auto' ? features.chatModeDefault : null,
     },
   }
 }

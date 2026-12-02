@@ -48,6 +48,8 @@ services:
       # below: a read-only file mounted inside /app/data would stop the
       # entrypoint, which changes the owner of everything there.
       # MODELS_FILE: /app/config/models.yml
+      # For a read-only harness file, also uncomment its volume below.
+      # HARNESS_FILE: /app/config/harness.yml
       # Inside the container the app always listens on 7860; PORT in .env only
       # chooses the published host port above.
       PORT: 7860
@@ -66,6 +68,7 @@ services:
       - ./data:/app/data
       # - ${SHARED_CAPABILITIES_DIR:?set SHARED_CAPABILITIES_DIR in .env}:/shared/capabilities
       # - ./models.yml:/app/config/models.yml:ro
+      # - ./harness.yml:/app/config/harness.yml:ro
     mem_limit: 1g
     restart: unless-stopped
 

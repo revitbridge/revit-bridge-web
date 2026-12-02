@@ -57,9 +57,8 @@ change nothing else in it):
   a number the provider did not report is ``null``. The same row goes to the
   ``llm_calls`` table with the request's ``X-Run-Label``.
 
-The chat's mode (``mode`` in the body; absent or ``auto``: the host's default,
-``WebSettings.chat_mode_default`` - ``roles``, ``single`` with ``LLM_SINGLE_MODEL=1``,
-``roles_analyst`` with ``ROLES_ANALYST=on``): ``single`` is the one loop below,
+The chat's mode names a harness profile. Absent or ``auto`` uses
+``WebSettings.chat_mode_default``. The profile's base determines routing: ``single`` is the one loop below,
 ``roles`` the planner and the supervisor, ``roles_analyst`` the analyst too. A local
 host honours a request's mode; a cloud host only with the right ``X-Admin-Token``
 (else the default runs); without the bridge the request runs as ``single``. The mode
@@ -141,7 +140,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from revit_bridge import host_instructions, list_host_functions
 from revit_bridge import sketch as package_sketch
@@ -165,6 +164,8 @@ from backend.api.direct_reads import selection_record
 from backend.selection import SELECTION_WRITERS
 from backend.workflow_run import catalogue as workflow_catalogue
 from backend.config import ROLES_ANALYST as MODE_ROLES_ANALYST, SINGLE as MODE_SINGLE, get_settings
+from backend.config_file import SHOWN_ENTRY_MAX
+from backend.harness.profiles import BUILTINS, REQUEST_MODES, HarnessProfile
 from backend.harness.spec import REGISTRY, WORKBENCH_LINE, RoleSpec
 from backend import llm as llm_client
 from backend.llm import (
@@ -173,7 +174,7 @@ from backend.llm import (
 )
 from backend.log_store import get_client_ip, get_log_store, log_and_stream
 from backend.mention_check import mention_evidence
-from backend.models_file import NO_MODEL_FROM_FILE, ModelTarget, get_models, resolve as resolve_model
+from backend.models_file import NO_MODEL_FROM_FILE, ModelTarget, get_models, resolve as resolve_model, resolve_entry
 from backend.ratelimit import chat_limiter, client_key
 from backend.session import Session, get_session_store
 from backend.questions import DesignerAnswers, DesignerForm, Identifier
@@ -311,13 +312,19 @@ class ChatRequest(BaseModel):
         description="The designer's picks in this message (with message and the bridge only), checked "
                     "against the open model before the model is called: the event mentions reports "
                     "each, and the verified ones reach the model as the package's selections block.")
-    mode: Literal["auto", "single", "roles", "roles_analyst"] | None = Field(
-        default=None,
-        description="How the chat runs this request: single (one model loop), roles (planner + supervisor), "
-                    "roles_analyst (analyst + planner + supervisor), or auto (absent or null too): the host's "
-                    "default, /config.json features.chatModeDefault. A local host honours it; a cloud host "
-                    "only with the right X-Admin-Token, else it runs the default. Without the bridge the "
-                    "request runs as single. The mode run is on the turn's first stage event.")
+    mode: str | None = Field(
+        default=None, max_length=32,
+        description="A built-in or configured harness profile name. Unknown names return 422. "
+                    "Auto (auto, absent or null) runs /config.json features.chatModeDefault. A local host "
+                    "honours a profile choice. A cloud host requires the admin token to override its default. "
+                    "Without the bridge the request runs as single. The first stage event names the profile.")
+
+    @field_validator("mode")
+    @classmethod
+    def known_mode(cls, value: str | None) -> str | None:
+        if value is not None and value not in REQUEST_MODES and value not in get_settings().harness.profiles:
+            raise ValueError("unknown chat mode")
+        return value
 
 
 # -- per-IP rate limit (protects a shared server-side key) ---------------------
@@ -599,6 +606,10 @@ def limit_advice(target: ModelTarget) -> str:
             f"entry with max_tokens in the host's models file.")
 
 
+class TurnBudgetError(LLMError):
+    """The turn stopped before dispatching another model call."""
+
+
 class Turn:
     """One ``/api/chat`` request: the session, its turn number, the run label, the chat mode it
     runs in, and the model calls made so far (``round`` numbers them across the roles of the
@@ -606,16 +617,21 @@ class Turn:
     names the role and the model of the call; the turn's first ``stage`` event and every row
     name the mode too."""
 
-    def __init__(self, session: Session, turn: int, run_label: str | None, bridge: bool, mode: str = MODE_SINGLE,
+    def __init__(self, session: Session, turn: int, run_label: str | None, bridge: bool,
+                 profile: HarnessProfile = BUILTINS[MODE_SINGLE],
                  execution: dict | None = None):
         self.session = session
         self.turn = turn
         self.run_label = run_label
         self.bridge = bridge
-        self.mode = mode
+        self.profile = profile
+        self.mode = profile.name
+        self.started = time.monotonic()
+        self.warned_roles: set[str] = set()
         self.routing = roles.FALLBACK_ROUTING
         self.mode_sent = False
         self.execution = execution                      # the run this turn reports, if it reports one
+        self.reported_auto_receipt = False
         # The last spec card this turn sent the page: "ready" (accepted: it can be confirmed),
         # "not_ready" (errors, or reconcile not ready), None (no spec event in this turn).
         self.card: str | None = None
@@ -634,14 +650,7 @@ class Turn:
         fallback."""
         if self.session.chinese:
             label = {roles.PLANNER: "规划员", roles.ANALYST: "分析员", roles.SUPERVISOR: "监督员"}.get(role, role)
-            if self.execution is not None:
-                state = "页面保留了执行结果，可以在下一条消息中说明执行情况。"
-            elif self.card == "ready":
-                state = "本轮任务卡已保留，仍可确认并执行。"
-            elif self.card:
-                state = "本轮任务卡已保留，仍需处理待解决的问题。"
-            else:
-                state = "本轮未生成任务卡。"
+            state = self.limit_state(role)
             return (f"{label}（{target.model}）已用完输出额度（{exc.param} {exc.limit}）。{state} "
                     "可调高模型配置的 max_tokens 或宿主的 LLM_MAX_TOKENS 后重试。")
         head = (f"Output limit used up: the {role} ({target.model}) spent its whole output limit ({exc.param} "
@@ -652,6 +661,29 @@ class Turn:
     def limit_state(self, role: str) -> str:
         """What the designer still has after a used-up limit, read from what this turn did: the last
         card it sent (ready to confirm or not), the run it reports; the page keeps both as they are."""
+        plan = self.session.plan
+        if self.bridge and self.execution is not None and (
+            self.session.pending_auto_receipt
+            or (plan and plan.current and plan.auto_receipt_pending and plan.receipt is not None)
+        ):
+            evidence = self.execution.get("evidence_id")
+            has_evidence = isinstance(evidence, str) and bool(evidence)
+            if self.session.chinese:
+                where = f"（证据 {evidence}）" if has_evidence else ""
+                return (f"宿主已自行执行此步骤。页面按原样保留了执行结果{where}。执行报告尚未生成。"
+                        "你发送下一条消息时，宿主会补上报告。该消息只用于触发报告。请等报告出现后再发送新的请求。")
+            where = f" (evidence {evidence})" if has_evidence else ""
+            return (f"The host ran this step itself. The page keeps the result{where} as it received it. "
+                    "The report is missing. Your next message will only trigger the host's report. "
+                    "Send your next request after the report appears.")
+        if self.session.chinese:
+            if self.execution is not None:
+                return "页面保留了执行结果，可以在下一条消息中说明执行情况。"
+            if self.card == "ready":
+                return "本轮任务卡已保留，仍可确认并执行。"
+            if self.card:
+                return "本轮任务卡已保留，仍需处理待解决的问题。"
+            return "本轮未生成任务卡。"
         cards = {"ready": "The spec card proposed in this turn is kept: it can still be confirmed and run; only "
                           "the text after it is missing.",
                  "not_ready": "The last spec card proposed in this turn cannot be confirmed as it stands (it has "
@@ -668,6 +700,9 @@ class Turn:
                         f"of this run: say what it did in your next message.")
             if roles.SUPERVISOR in self.ran:
                 # The supervisor sent the task back (its report is above) and the planner ran again.
+                # Inline, the card was already run. A replay can have a new planner card.
+                if self.reported_auto_receipt and (self.auto or self.card is None):
+                    return f"The supervisor's report is above, and the page keeps the execution result{where}."
                 new = {"ready": "the planner's new card is kept: it can still be confirmed and run.",
                        "not_ready": "the planner proposed a new card, but it cannot be confirmed as it stands (it "
                                     "has errors, or its reconcile is not ready)."}
@@ -680,6 +715,36 @@ class Turn:
             return (f"Your message was not passed on to the planner and nothing was proposed; send it again "
                     f"once the limit is raised.{earlier}")
         return f"No spec card was proposed in this turn.{earlier}"
+
+    def check_budget(self, role: str) -> None:
+        budget = self.profile.budget
+        if budget.model_calls is not None and self.round >= budget.model_calls:
+            item, value = "model_calls", budget.model_calls
+        elif budget.seconds is not None and time.monotonic() - self.started >= budget.seconds:
+            item, value = "seconds", budget.seconds
+        else:
+            return
+        notice = (f"本轮已达到预算上限（{item} = {value}）。" if self.session.chinese
+                  else f"Turn budget reached ({item} = {value}).")
+        gap = "" if self.session.chinese else " "
+        raise TurnBudgetError(f"{notice}{gap}{self.limit_state(role)}")
+
+    async def escalation_target(self, role: str, normal: ModelTarget) -> ModelTarget:
+        entry = self.profile.escalate.get(role)
+        if entry is None:
+            return normal
+        try:
+            target = await resolve_entry(entry)
+        except LLMError:
+            target = None
+        if target and target.llm.configured:
+            return target
+        if role not in self.warned_roles:
+            label = entry if len(entry) <= SHOWN_ENTRY_MAX else "<entry not shown>"
+            _log.warning("Harness profile %s: %s escalation entry %s unavailable; using the role's normal model",
+                         self.mode, role, label)
+            self.warned_roles.add(role)
+        return normal
 
     def stage(self, role: str, model: str, status: str) -> str:
         self.open = (role, model) if status == "start" else None
@@ -732,7 +797,7 @@ class Turn:
         message = {"role": "user", "content": text}
         self.session.add(message)
 
-    def model_context(self, role: str, messages: list[dict]) -> list[dict]:
+    def model_context(self, role: str, messages: list[dict], *, vision: bool) -> list[dict]:
         """Apply the host context to a copy. Session history contains only text."""
         context = list(messages)
         plan = self.session.plan if self.bridge else None
@@ -755,7 +820,7 @@ class Turn:
                     " For a value from a read in this message or a completed step in this plan, cite "
                     "result:<evidence_id>#<path> (e.g. result:ev_123#Items.0.Mid.X). Use the exact leaf "
                     "value and source tool. Designer and answer need the designer's words or form answer.")
-        if role == roles.PLANNER and self.capture_context:
+        if vision and role == roles.PLANNER and self.capture_context:
             # Context frames are ephemeral. Anchor each at the first planner turn
             # that saw it, so later messages append to the same prefix.
             positions = {id(message): i for i, message in enumerate(messages)}
@@ -885,18 +950,19 @@ class Turn:
         initial_length = len(messages)
         # Keep planner capture frames byte-identical across tool rounds, including
         # when set_plan changes the host context. Its result carries the new plan.
-        prefix = self.model_context(role, messages) if self.capture_context and role == roles.PLANNER else None
+        prefix = self.model_context(role, messages, vision=target.vision) if self.capture_context and role == roles.PLANNER else None
         for round_no in range(max_rounds + 1):
             # The last round goes out without tools so the model has to answer in text.
             round_tools = tools if round_no < max_rounds else None
-            self.round += 1
-            this_round = self.round
             parts: list[str] = []
             calls = None
             stats = CallStats()
             started = time.monotonic()
             try:
-                context = prefix + messages[initial_length:] if prefix is not None else self.model_context(role, messages)
+                context = prefix + messages[initial_length:] if prefix is not None else self.model_context(role, messages, vision=target.vision)
+                self.check_budget(role)
+                self.round += 1
+                this_round = self.round
                 async for item in stream_completion(llm, context, tools=round_tools, stats=stats,
                                                     memory=self.session.provider_memory, **target.options):
                     if isinstance(item, str):
@@ -931,7 +997,7 @@ class Turn:
                     if self.bridge and role == roles.PLANNER and not (self.session.plan and self.session.plan.current):
                         # A text clarification can precede the plan, including one grounded in
                         # reconcile.questions. Preserve the brief until its designer answers.
-                        open_task = self.mode != MODE_SINGLE and self.routing.route == roles.TOOL
+                        open_task = self.profile.base != MODE_SINGLE and self.routing.route == roles.TOOL
                         if self.card != "ready" and (open_task or self.question_tools or "?" in content or "？" in content):
                             self.session.clarification = content
                 break
@@ -1067,6 +1133,7 @@ class Turn:
                       self.session.session_id)
         messages.append({"role": "assistant", "content": out.text})
         messages.append({"role": "user", "content": roles.REPAIR_INSTRUCTION})
+        target = await self.escalation_target(spec.name, target)
         async for frame in self.loop(spec.name, target, messages, None, max_rounds=0, stream=spec.stream,
                                      keep=None, offered=offered or None, out=out):
             yield frame
@@ -1102,7 +1169,7 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
     candidates = []
     if form_routing is not None:
         routing = form_routing
-    elif run.mode == MODE_ROLES_ANALYST:
+    elif run.profile.base == MODE_ROLES_ANALYST:
         analyst = targets[roles.ANALYST]
         yield run.stage(roles.ANALYST, analyst.model, "start")
         packs = await asyncio.to_thread(list_packs)
@@ -1207,8 +1274,17 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
     if step:
         yield format_sse_event("plan", plan.event())
     reply = verdict.reply()
+    report = format_sse(reply + "\n\n" if verdict.verdict == roles.RETRY else verdict.report)
+    run.reported_auto_receipt = not step and session.pending_auto_receipt is not None
+    if run.reported_auto_receipt:
+        # Consume at the report yield: a disconnected stream may never resume after it.
+        evidence = execution.get("evidence_id")
+        if isinstance(evidence, str):
+            session.reported_evidence.add(evidence)
+        session.pending_auto_receipt = None
+        session.confirmed_spec = None
+    yield report
     if verdict.verdict != roles.RETRY:
-        yield format_sse(verdict.report)
         session.pending_verdict = verdict.note()
         if verdict.verdict == roles.DONE:
             session.role_task = None
@@ -1228,7 +1304,6 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
             yield run.next_step_question(question, chinese=chinese, allow_skip=bool(step and not completed),
                                          workflow_plan=plan if step and plan.workflow else None)
         return
-    yield format_sse(reply + "\n\n")
     task.retries += 1
     if step:
         step.retries = task.retries
@@ -1236,7 +1311,11 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
     session.pending_verdict = None                # the planner gets this verdict now, as the retry
     session.add({"role": "user", "content": roles.retry_message(verdict, task.retries)})
     out = LoopResult()
-    continuation = run.workflow_step() if step and plan.workflow else run.planner(targets[roles.PLANNER], roles.TOOL, out)
+    if step and plan.workflow:
+        continuation = run.workflow_step()
+    else:
+        planner = await run.escalation_target(roles.PLANNER, targets[roles.PLANNER])
+        continuation = run.planner(planner, roles.TOOL, out)
     async for frame in continuation:
         yield frame
     task.last = f"{reply}\n\n{out.text}".strip()
@@ -1363,8 +1442,9 @@ async def chat(req: ChatRequest, request: Request,
     # host's default; without the bridge the one loop.
     settings = get_settings()
     admin = settings.admin_token_ok(request.headers.get("x-admin-token"))
-    mode = settings.resolve_chat_mode(req.mode, admin) if req.bridge else MODE_SINGLE
-    with_roles = mode != MODE_SINGLE
+    name = settings.resolve_chat_mode(req.mode, admin) if req.bridge else MODE_SINGLE
+    profile = settings.harness.profile(name)
+    with_roles = profile.base != MODE_SINGLE
     targets = {}
     session = get_session_store().get_or_create(req.session_id)
     original_turn = session.turns
@@ -1448,7 +1528,7 @@ async def chat(req: ChatRequest, request: Request,
         # The role that opens this turn: the analyst (a message, in mode roles_analyst) or the
         # supervisor (a report); the planner may follow either.
         first = (roles.SUPERVISOR if req.execution is not None
-                 else roles.ANALYST if mode == MODE_ROLES_ANALYST and form_routing is None else None)
+                 else roles.ANALYST if profile.base == MODE_ROLES_ANALYST and form_routing is None else None)
         if first is not None:
             try:
                 targets[first] = await resolve_model(first, request.headers)
@@ -1584,7 +1664,7 @@ async def chat(req: ChatRequest, request: Request,
         session.form_routing = None
         session.form_stop_reply = None
     turn = session.next_turn()
-    run = Turn(session, turn, run_label, req.bridge, mode, execution=req.execution)
+    run = Turn(session, turn, run_label, req.bridge, profile, execution=req.execution)
     image_notice = None
     if visible_entries:
         image_notice = "context_disabled" if not settings.capture_context else "vision_unavailable" if not target.vision else None
@@ -1729,9 +1809,16 @@ async def chat(req: ChatRequest, request: Request,
                         targets[roles.SUPERVISOR] = (await resolve_model(roles.SUPERVISOR, request.headers)
                                                      if with_roles else targets[ROLE])
                     targets.setdefault(roles.PLANNER, targets[ROLE])
-                    async with aclosing(execution_roles(run, targets, receipt, current_scope(), chinese=run.auto.chinese)) as report:
-                        async for part in report:
+                    run.execution = receipt
+                    try:
+                        async with aclosing(execution_roles(run, targets, receipt, current_scope(), chinese=run.auto.chinese)) as report:
+                            async for part in report:
+                                yield part
+                    except TurnBudgetError as exc:
+                        for part in run.close():
                             yield part
+                        yield format_sse_event("error", {"detail": str(exc)})
+                        return
                 yield SSE_DONE
 
     async def session_stream():
@@ -1743,12 +1830,6 @@ async def chat(req: ChatRequest, request: Request,
                 async with aclosing(logged):
                     async for event in logged:
                         yield event
-                        if req.bridge and event == SSE_DONE and session.pending_auto_receipt is not None:
-                            evidence = session.pending_auto_receipt[1].get("evidence_id")
-                            if isinstance(evidence, str):
-                                session.reported_evidence.add(evidence)
-                            session.pending_auto_receipt = None
-                            session.confirmed_spec = None
         finally:
             run.capture_context.clear()
             if step and req.execution is not None:

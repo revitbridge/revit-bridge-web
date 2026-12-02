@@ -142,6 +142,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
         body = settings.config_json(admin=settings.admin_token_ok(request.headers.get("x-admin-token")))
         # Each role's model name (from LLM_MODEL or the models file) and where it comes from.
         body["features"].update(config_features(settings, get_models()))
+        body["features"]["harness"] = settings.harness.features()
         return JSONResponse(body, headers={"Cache-Control": "no-cache"})
 
     dist = frontend_dist or FRONTEND_DIST

@@ -6,6 +6,22 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Named chat profiles in optional `harness.yml`, with a default profile, model library
+  overrides for supervisor-requested planner retries and JSON repairs, and per-request
+  call and elapsed-time budgets. The mode picker, usage records and bench support profile names.
+
+### Changed
+
+- A budget stop during an auto-run report sends an `error` event on the stream.
+  The notice identifies the retained result and explains how to trigger the missing report.
+  A model output limit during an auto-run report still breaks off the stream and
+  writes its notice to the interaction log.
+- A run the host executed itself counts as reported once the supervisor's report has been
+  sent, not only when the turn ends: a turn that stops after that report no longer has the
+  same run reported again in place of the designer's next message.
+
 ## [0.2.0] - 2026-11-27
 
 ### Changed

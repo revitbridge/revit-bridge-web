@@ -358,7 +358,7 @@ runs use **`--confirm once`** (the automatic mode): when a tool or ask task's tu
 proposal that is ready for confirmation - the host's tool events show a `reconcile` that came back
 `ready` and no `propose_spec` - the bench answers one "yes" and scores the task on what follows; the
 extra turn's tokens are counted (`confirm_turns`). Nothing runs in Revit unless `--execute` is given.
-`--mode auto|single|roles|roles_analyst` (default `auto`, the host's default) goes as the chat mode
+`--mode NAME` (a built-in or file profile, default `auto`) goes as the chat mode
 with every request; the results record it and the modes the host ran (a cloud host runs its
 default: the bench sends no admin token). Its HTTP read timeout (`--timeout`) is 1260 seconds by
 default - longer than the host's longest model call, 1200 s (600 s, plus the part of a `timeout_s`
@@ -569,13 +569,13 @@ How the chat runs a request is its mode:
 | `single` | one model loop: the planner's model with the whole host text and all seven tools, as before the roles |
 | `roles` | the planner and the supervisor (the analyst is left out: every message goes to the planner with route `tool`) - **the default** |
 | `roles_analyst` | the analyst, the planner and the supervisor |
-| `auto` | the host's default: `single` with `LLM_SINGLE_MODEL=1`, else `roles_analyst` with `ROLES_ANALYST=on`, else `roles` |
+| `auto` | the harness file's `default` if set, then `single` with `LLM_SINGLE_MODEL=1`, then `roles_analyst` with `ROLES_ANALYST=on`, otherwise `roles` |
 
-`POST /api/chat` takes an optional `mode` (one of the four; anything else is 422; absent or `null`
+`POST /api/chat` takes an optional `mode` (one of the four or a configured profile name; unknown names return 422; absent or `null`
 is `auto`). A local host honours it; a cloud host only for a request with the right
 `X-Admin-Token` - anyone else's is ignored and the default runs. Without the bridge (`bridge:
 false`) a request runs as `single`. `/config.json` lists the modes the caller may pick
-(`features.chatModes`: all four on a local host and for an admin on a cloud host, `["auto"]` for
+(`features.chatModes`: all four followed by configured profiles on a local host and for an admin on a cloud host, `["auto"]` for
 anyone else there) and what `auto` runs (`features.chatModeDefault`). The mode a turn ran in is a
 field of its first `stage` event (`{role, model, status, mode}`) and of every `llm_calls` row;
 `GET /api/usage/runs` reports it per run (`mode`; `mixed` when a run's calls ran in more than
@@ -586,6 +586,21 @@ not there when the host offers fewer than two modes. The Token page shows each r
 Planner + supervisor is the default (one model call less per message than with the analyst); turn
 the analyst on with a strong model only. `single` is cheapest, but on modelling tasks a model may
 stop at a proposal in text ("reply yes to confirm") without calling `propose_spec`.
+
+### Harness profiles
+
+Copy `harness.example.yml` to `DATA_DIR/harness.yml` or set `HARNESS_FILE` to its path and restart
+the host. Each profile names a built-in `base`. Set `default` to a profile name to use it for
+`auto`. The mode picker and `bench --mode` accept profile names. The host validates the file at
+startup. The names `single`, `roles`, `roles_analyst`, `auto` and `mixed` are reserved.
+The optional role switches `scout`, `reviewer` and `looker` must stay off in this release.
+
+On either roles base, `escalate.planner` selects a model library entry for a planner segment
+sent back by the supervisor's enforced retry verdict. `escalate.analyst` and `escalate.supervisor`
+select the entry for their single JSON repair call. An unavailable entry uses the normal role
+model. Every base supports `budget.model_calls` (1-200) and `budget.seconds` (10-1800). Before
+each call the host checks the whole request, including repairs and automatic execution reports.
+A reached budget ends the stream with an error notice. Omit either limit to leave it uncapped.
 
 ### The chat's roles
 

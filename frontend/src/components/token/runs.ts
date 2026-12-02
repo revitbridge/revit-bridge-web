@@ -142,7 +142,7 @@ const MODE_NAMES: Record<string, string> = {
 export function modeOf(run: UsageRun): string {
   const mode = run.mode
   if (typeof mode !== 'string' || !mode) return '-'
-  return MODE_NAMES[mode] ?? mode
+  return Object.hasOwn(MODE_NAMES, mode) ? MODE_NAMES[mode] : mode
 }
 
 /* 'first' or 'first - last' (UTC, as the host stores it). */
