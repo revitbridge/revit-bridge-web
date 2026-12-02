@@ -324,10 +324,12 @@ def _reconcile_summary(value, items: int):
     return value
 
 
-def reviewer_message(text: str, spec: dict, reconcile: dict) -> str:
+def reviewer_message(text: str, spec: dict, reconcile: dict, *, designer_request: str = "") -> str:
     prefix = f"Spec to review {FROM_HOST}:\n"
     payload = {"designer_message": text[:4000], "proposed_spec": spec,
                "reconcile": _reconcile_summary(reconcile, LIST_MAX)}
+    if designer_request and designer_request != text:
+        payload["designer_request"] = designer_request[:4000]
 
     def render():
         return prefix + json.dumps(payload, ensure_ascii=False)
@@ -342,9 +344,11 @@ def reviewer_message(text: str, spec: dict, reconcile: dict) -> str:
     while len(render()) > MESSAGE_KEEP - 64 and items:
         items //= 2
         payload["reconcile"] = _reconcile_summary(reconcile, items)
-    while len(render()) > MESSAGE_KEEP - 64 and payload["designer_message"]:
-        words = payload["designer_message"]
-        payload["designer_message"] = words[:len(words) // 2]
+    word_fields = [key for key in ("designer_request", "designer_message") if key in payload]
+    while len(render()) > MESSAGE_KEEP - 64 and any(payload[key] for key in word_fields):
+        for key in word_fields:
+            words = payload[key]
+            payload[key] = words[:len(words) // 2]
     if len(render()) > MESSAGE_KEEP - 64:
         # Keep fields that fit if the report has many large top-level values.
         summary, payload["reconcile"] = payload["reconcile"], {}

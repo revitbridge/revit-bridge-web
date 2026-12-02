@@ -5,6 +5,7 @@ from contextlib import aclosing
 import pytest
 from starlette.requests import Request
 
+from backend import roles
 from backend.api import chat
 from backend.log_store import get_log_store
 from backend.session import get_session_store
@@ -17,7 +18,7 @@ from tests.test_harness_profiles import write_harness
 from tests.test_host_loop import events, sse, tokens
 from tests.test_multi_step import execute
 from tests.test_provider_compat import ENTRY_OWN, HEAD, LIMIT, keys, models_text, write_models
-from tests.test_roles import DONE, FAILED, user_text
+from tests.test_roles import DONE, FAILED, OK, user_text
 from tests.test_selection_capture import PNG
 
 
@@ -215,3 +216,53 @@ def test_disconnect_at_supervisor_report_boundary(local_env, keys, tmp_path, mak
     else:
         assert not events(frames, "execution") and model.roles == ["planner", "supervisor", "planner"]
         assert user_text(model.requests_of("planner")[-1]).startswith(message)
+
+
+@pytest.mark.parametrize("verdict,receipt", [
+    (DONE, OK),
+    ({"verdict": "ask", "report": "Failed.", "question": "Which level?"}, FAILED),
+    ({"verdict": "retry", "report": "Failed.", "fix": "Use L1."}, FAILED),
+], ids=["done", "ask", "retry"])
+def test_next_planner_request_after_disconnect_at_report(local_env, keys, tmp_path, make_client, model,
+                                                         verdict, receipt):
+    write_models(tmp_path, models_text())
+    client = make_client(**LOCAL)
+    session = get_session_store().get_or_create()
+    session.pending_auto_receipt = ("local", receipt)
+    model.script("supervisor", json_turn(verdict))
+    kind = verdict["verdict"]
+
+    async def cut_at_report():
+        incoming = Request({"type": "http", "method": "POST", "path": "/api/chat", "headers": [],
+                            "client": ("127.0.0.1", 45000)})
+        request = chat.ChatRequest(mode="roles", message="Resume.", session_id=session.session_id)
+        response = await chat.chat(request, incoming, None)
+        async with aclosing(response.body_iterator) as stream:
+            async for frame in stream:
+                (event, data), = sse(frame)
+                if event == "":
+                    assert data == verdict["report"] + ("\n\n" if kind == "retry" else "")
+                    break
+            else:
+                pytest.fail("Supervisor report missing")
+
+    asyncio.run(cut_at_report())
+    assert session.pending_auto_receipt is None and receipt["evidence_id"] in session.reported_evidence
+    if kind == "retry":
+        assert session.role_task.retries == 1
+    elif kind == "ask":
+        assert session.role_task.last == verdict["report"] + "\n\n" + verdict["question"]
+    else:
+        assert session.role_task is None
+
+    model.script("planner", text_turn("Understood."))
+    message = "Show the wall on L1."
+    response = client.post("/api/chat", json={"mode": "roles", "message": message, "session_id": session.session_id})
+    assert sse(response.text)[-1][0] == "done" and model.roles == ["supervisor", "planner"]
+    planner, = model.requests_of("planner")
+    assert user_text(planner).startswith(message)
+    prefix = roles.RETRY_PREFIX if kind == "retry" else roles.VERDICT_PREFIX
+    notes = [line.removeprefix(prefix).strip() for m in planner["messages"] if m["role"] == "user"
+             for line in m["content"].splitlines() if line.startswith(prefix)]
+    note, = map(json.loads, notes)
+    assert note == ({**verdict, "retry": 1, "retries_left": roles.MAX_RETRIES - 1} if kind == "retry" else verdict)
