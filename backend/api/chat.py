@@ -17,11 +17,12 @@ the page reported an execution (first frame of that turn), ``event: error``
 for a model failure, and a final ``event: done`` / ``[DONE]``; the response
 header ``X-Session-Id`` names the server-side session.
 
+An optional scout reads the open model for facts requested by the analyst before the planner starts.
 An optional reviewer checks ready planner cards before delivery or automatic execution.
 Its stage nests within the planner's. Immediately before a released card, ``event: review``
 carries ``{verdict: "pass", note}`` for a non-empty note, or ``{verdict: "revise", note,
-sent_back: false}`` after a previous send-back. The first revise withholds the card and
-emits ``{verdict: "revise", note, sent_back: true}``.
+sent_back: false}`` when the card is released. The first revise withholds the card and
+emits ``{verdict: "revise", note, sent_back: true}`` if another planner tool round and call are available.
 
 A multi-step task emits ``event: plan`` when the planner calls ``set_plan`` and when a
 step changes state. The snapshot carries ``{plan_id, steps: [{id, title, status,
@@ -588,7 +589,7 @@ def kept_tool_message(message: dict, keep: int = TOOL_RESULT_KEEP) -> dict:
 class LoopResult:
     """The last round's text and, for a JSON chat role, its parsed hand-off."""
     text: str = ""
-    parsed: roles.Routing | roles.Verdict | roles.Review | None = None
+    parsed: roles.Routing | roles.Facts | roles.Verdict | roles.Review | None = None
 
 
 def limit_advice(target: ModelTarget) -> str:
@@ -666,7 +667,7 @@ class Turn:
         fallback."""
         if self.session.chinese:
             label = {roles.PLANNER: "规划员", roles.ANALYST: "分析员", roles.SUPERVISOR: "监督员",
-                     roles.REVIEWER: "审稿员"}.get(role, role)
+                     roles.REVIEWER: "审稿员", roles.SCOUT: "侦察员"}.get(role, role)
             state = self.limit_state(role)
             return (f"{label}（{target.model}）已用完输出额度（{exc.param} {exc.limit}）。{state} "
                     "可调高模型配置的 max_tokens 或宿主的 LLM_MAX_TOKENS 后重试。")
@@ -736,14 +737,19 @@ class Turn:
                     f"once the limit is raised.{earlier}")
         return f"No spec card was proposed in this turn.{earlier}"
 
-    def check_budget(self, role: str) -> None:
+    def reached_budget(self) -> tuple[str, int] | None:
         budget = self.profile.budget
         if budget.model_calls is not None and self.round >= budget.model_calls:
-            item, value = "model_calls", budget.model_calls
-        elif budget.seconds is not None and time.monotonic() - self.started >= budget.seconds:
-            item, value = "seconds", budget.seconds
-        else:
+            return "model_calls", budget.model_calls
+        if budget.seconds is not None and time.monotonic() - self.started >= budget.seconds:
+            return "seconds", budget.seconds
+        return None
+
+    def check_budget(self, role: str) -> None:
+        reached = self.reached_budget()
+        if reached is None:
             return
+        item, value = reached
         notice = (f"本轮已达到预算上限（{item} = {value}）。" if self.session.chinese
                   else f"Turn budget reached ({item} = {value}).")
         gap = "" if self.session.chinese else " "
@@ -756,7 +762,7 @@ class Turn:
         try:
             target = await resolve_entry(entry)
         except LLMError:
-            if role == roles.REVIEWER:
+            if role in (roles.REVIEWER, roles.SCOUT):
                 raise
             target = None
         if target and target.llm.configured:
@@ -824,7 +830,7 @@ class Turn:
     def model_context(self, role: str, messages: list[dict], *, vision: bool) -> list[dict]:
         """Apply the host context to a copy. Session history contains only text."""
         context = list(messages)
-        if role == roles.REVIEWER:
+        if role in (roles.REVIEWER, roles.SCOUT):
             return context
         plan = self.session.plan if self.bridge else None
         if plan and plan.current:
@@ -963,6 +969,26 @@ class Turn:
                 prompt = "接下来要怎么做？" if session.chinese else "How would you like to proceed?"
                 yield self.next_step_question(prompt, chinese=session.chinese, allow_skip=True, workflow_plan=session.plan)
 
+    async def scout(self, needs: list[str], digest: str, out: LoopResult):
+        stage_model = None
+        try:
+            target = await resolve_model(roles.SCOUT, self.headers)
+            if not target.llm.configured:
+                _log.warning("Harness profile %s: scout has no configured model; skipping scout", self.mode)
+                return
+            messages = [{"role": "system", "content": self.session.role_prompt(roles.SCOUT, build_role_prompt)},
+                        {"role": "user", "content": roles.scout_message(needs, digest, self.designer_text)}]
+            stage_model = target.model
+            yield self.stage(roles.SCOUT, stage_model, "start")
+            async for frame in self.run_role(REGISTRY[roles.SCOUT], target, messages, out, needs=needs):
+                yield frame
+        except (TurnLimitError, OutputLimitError):
+            raise
+        except LLMError as exc:
+            _log.warning("Harness profile %s: scout unavailable (%s)", self.mode, type(exc).__name__)
+        if stage_model is not None:
+            yield self.stage(roles.SCOUT, stage_model, "end")
+
     async def review_card(self, outcome: ToolOutcome, out: LoopResult):
         stage_model = None
         try:
@@ -1034,7 +1060,7 @@ class Turn:
                 self.check_budget(role)
                 self.round += 1
                 this_round = self.round
-                memory = None if role == roles.REVIEWER else self.session.provider_memory
+                memory = None if role in (roles.REVIEWER, roles.SCOUT) else self.session.provider_memory
                 async for item in stream_completion(llm, context, tools=round_tools, stats=stats,
                                                     memory=memory, **target.options):
                     if isinstance(item, str):
@@ -1089,13 +1115,14 @@ class Turn:
                 try:
                     if questions is not None:
                         outcome = ToolOutcome({"error": "awaiting_designer"})
+                    elif offered is not None and call.name not in offered and (role == roles.SCOUT or args is not None):
+                        # The scout refuses by name even with malformed arguments. Existing roles
+                        # report invalid_args first for compatibility with their recorded streams.
+                        outcome = ToolOutcome({"error": "tool_not_offered", "tool": call.name,
+                                               "message": f"the {role} has only: {', '.join(offered)}"})
                     elif args is None:
                         outcome = ToolOutcome({"error": "invalid_args",
                                                "message": "arguments must be a JSON object"})
-                    elif offered is not None and call.name not in offered:
-                        # Outside the role's subset: refused, never run.
-                        outcome = ToolOutcome({"error": "tool_not_offered", "tool": call.name,
-                                               "message": f"the {role} has only: {', '.join(offered)}"})
                     else:
                         if (call.name == PROPOSE_SPEC and role == roles.PLANNER and roles.REVIEWER in self.profile.roles
                                 and not (self.session.plan and self.session.plan.current and self.session.plan.workflow)):
@@ -1163,7 +1190,7 @@ class Turn:
                     self.card_withheld = False
                     review = reviewed.parsed
                     if (review and review.verdict == roles.REVIEW_REVISE and not self.review_sent_back
-                            and round_no + 1 < max_rounds):
+                            and round_no + 1 < max_rounds and self.reached_budget() is None):
                         self.review_sent_back = True
                         record_tool(reply)
                         close_remaining(calls[index:])
@@ -1292,6 +1319,7 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
     straight to the planner with route tool."""
     session = run.session
     candidates = []
+    scout = None
     if form_routing is not None:
         routing = form_routing
     elif run.profile.base == MODE_ROLES_ANALYST:
@@ -1316,6 +1344,13 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
             if routing.route == roles.NONE:
                 yield run.missing_tool()
             return
+        if (roles.SCOUT in run.profile.roles and out.parsed is not None and routing.facts_needed
+                and not (session.plan and session.plan.current and session.plan.workflow)):
+            result = LoopResult()
+            async for frame in run.scout(routing.facts_needed, digest, result):
+                yield frame
+            if result.parsed is not None:
+                scout = roles.scout_line(result.parsed)
     else:
         routing = roles.FALLBACK_ROUTING
     run.routing = routing
@@ -1323,7 +1358,7 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
     task = roles.next_task(session.role_task, routing) if routing.route == roles.TOOL else None
     if task is not None:
         session.role_task = task
-    message = roles.planner_message(text, routing, session.pending_verdict)
+    message = roles.planner_message(text, routing, session.pending_verdict, scout=scout)
     selected = next((w for w in candidates if w["name"] == routing.tool), None)
     if selected:
         message += f"\n\nSaved workflow candidate for use_workflow {roles.FROM_HOST}: " + roles.clip(quote_marked_json(selected), 4000)

@@ -1,7 +1,6 @@
 """The chat roles, their tools and their hand-offs.
 
-The host loop of ``backend.api.chat`` runs one user message in up to two role
-segments and one execution report in up to two:
+The host loop of ``backend.api.chat`` runs messages and execution reports in role segments:
 
 - **analyst** (``host_instructions(role="analyst", code=False)`` plus one host line,
   ``ANALYST_WORKBENCH_LINE``): no tools. Its one user message is the tool list (a name
@@ -11,6 +10,8 @@ segments and one execution report in up to two:
   ``{route, tool?, facts_needed, note}`` (``parse_routing``). ``chat`` and ``none``: the
   host shows ``note`` (``none`` with the workbench link, added by the host when the note
   lacks it) and the turn ends.
+- **scout** reads the open model for the analyst's requested facts in profiles
+  that enable it. Only its bounded facts hand-off reaches the planner.
 - **planner** (``host_instructions(role="planner", code=False)`` plus
   ``chat.WORKBENCH_LINE``): the tools of the route (``ROUTE_TOOLS``; all planner tools on every
   route with ``ROLES_PLANNER_TOOLS=all``), the session's conversation, and this turn's
@@ -42,6 +43,7 @@ validator's verdict all come from the package; this module only moves them.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from backend.api.model_tools import TOOL_DEFINITIONS, WORKBENCH_LINK, WORKBENCH_PATH
@@ -96,6 +98,7 @@ QUERY_TOOLS = ("get_project_snapshot", "query", "ask_designer", "ask_selection",
 ALL_TOOLS = tuple(t["function"]["name"] for t in TOOL_DEFINITIONS)
 ROUTE_TOOLS = {QUERY: QUERY_TOOLS, TOOL: ALL_TOOLS}
 SUPERVISOR_TOOLS = ("query",)
+SCOUT_TOOLS = ("get_project_snapshot", "query")
 
 
 def definitions(names: tuple[str, ...], catalogue: list[dict] | None = None) -> list[dict]:
@@ -264,9 +267,74 @@ def analyst_message(tools: str, digest: str, task: RoleTask | None, text: str) -
     return "\n\n".join(parts)
 
 
+# -- the scout -------------------------------------------------------------------------------
+
+@dataclass
+class Facts:
+    facts: list[tuple[str, str]]
+    missing: list[str]
+
+
+def parse_scout(text: str, *, needs: Iterable[str]) -> Facts:
+    """Validate the whole reply and collect answers in the analyst's requested order."""
+    data = extract_object(text)
+    facts, missing = data.get("facts"), data.get("missing")
+    if not isinstance(facts, list):
+        raise RoleOutputError("facts is not a list")
+    if not isinstance(missing, list) or not all(isinstance(need, str) for need in missing):
+        raise RoleOutputError("missing is not a list of text")
+    # The first nonempty answer wins. Any requested need without an answer is missing,
+    # including needs omitted by the model or explicitly marked missing.
+    answers: dict[str, str | None] = dict.fromkeys(need.strip() for need in needs)
+    for fact in facts:
+        if not isinstance(fact, dict) or not all(isinstance(fact.get(key), str) for key in ("need", "answer")):
+            raise RoleOutputError("each fact must have a text need and answer")
+        need, answer = fact["need"].strip(), fact["answer"].strip()
+        if need in answers and answer and not answers[need]:
+            answers[need] = answer
+    return Facts([(need, answer) for need, answer in answers.items() if answer],
+                 [need for need, answer in answers.items() if not answer])
+
+
+def scout_message(needs: Iterable[str], digest: str, text: str) -> str:
+    """Reserve room for the routing's needs, then the digest, then the designer's text."""
+    digest_label = "\n\nDigest of the open model:\n"
+    designer_label = "\n\nDesigner's message:\n"
+    requested = list(needs)
+    count = LIST_MAX
+    while True:
+        needed = json.dumps({"facts_needed": clip_list(requested, count)}, ensure_ascii=False)
+        head = f"Facts to find {FROM_HOST}:\n{needed}{digest_label}"
+        room = MESSAGE_KEEP - len(head) - len(designer_label)
+        if room >= 0:
+            break
+        # JSON escaping alone can take the needs over the whole message limit.
+        count -= 1
+    digest = digest[:room]
+    return head + digest + designer_label + text[:min(4000, room - len(digest))]
+
+
+def scout_line(facts: Facts) -> str | None:
+    """Keep a prefix of answers and report every omitted answer's need as missing."""
+    if not facts.facts:
+        return None
+    prefix = f"Scout's facts {FROM_HOST}: "
+    limit = 2 * TEXT_MAX * 4
+    found = [{"need": clip(n), "answer": clip(a)} for n, a in facts.facts[:LIST_MAX]]
+    missing = [clip(n) for n in facts.missing]
+    dropped = [clip(n) for n, _ in facts.facts[LIST_MAX:]]
+
+    while found:
+        line = prefix + json.dumps({"facts": found, "missing": missing + dropped}, ensure_ascii=False)
+        if len(line) <= limit:
+            return line
+        dropped.insert(0, found.pop()["need"])
+    return None
+
+
 # -- the planner -----------------------------------------------------------------------------
 
-def planner_message(text: str, routing: Routing, verdict_note: dict | None = None) -> str:
+def planner_message(text: str, routing: Routing, verdict_note: dict | None = None, *, scout: str | None = None) -> str:
     """The planner's user message of a turn: the designer's message (with the selections
     block), the last execution's verdict when the planner has not seen it yet, then the
     analyst's routing - one JSON line each, every field cut to its cap."""
@@ -274,6 +342,8 @@ def planner_message(text: str, routing: Routing, verdict_note: dict | None = Non
     if verdict_note is not None:
         parts.append(f"{VERDICT_PREFIX} {json.dumps(verdict_note, ensure_ascii=False)}")
     parts.append(f"{ROUTING_PREFIX} {json.dumps(routing.handoff(), ensure_ascii=False)}")
+    if scout is not None:
+        parts.append(scout)
     return "\n\n".join(parts)
 
 
@@ -328,8 +398,9 @@ def reviewer_message(text: str, spec: dict, reconcile: dict, *, designer_request
     prefix = f"Spec to review {FROM_HOST}:\n"
     payload = {"designer_message": text[:4000], "proposed_spec": spec,
                "reconcile": _reconcile_summary(reconcile, LIST_MAX)}
-    if designer_request and designer_request != text:
-        payload["designer_request"] = designer_request[:4000]
+    designer_request = designer_request[:4000]
+    if designer_request and designer_request != payload["designer_message"]:
+        payload["designer_request"] = designer_request
 
     def render():
         return prefix + json.dumps(payload, ensure_ascii=False)
@@ -349,6 +420,8 @@ def reviewer_message(text: str, spec: dict, reconcile: dict, *, designer_request
         for key in word_fields:
             words = payload[key]
             payload[key] = words[:len(words) // 2]
+    if payload.get("designer_request") == payload["designer_message"]:
+        del payload["designer_request"]
     if len(render()) > MESSAGE_KEEP - 64:
         # Keep fields that fit if the report has many large top-level values.
         summary, payload["reconcile"] = payload["reconcile"], {}

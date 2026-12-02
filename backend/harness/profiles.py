@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from backend.config_file import ConfigError, ENTRY_NAME, entry_label, read_config_file, shown_field
-from backend.harness.names import ALL_ROLES, CHAT_ROLES, EXTRA_ROLES, IMPLEMENTED_EXTRA_ROLES
+from backend.harness.names import ALL_ROLES, CHAT_ROLES, EXTRA_ROLES, IMPLEMENTED_EXTRA_ROLES, SCOUT
 
 SINGLE, ROLES, ROLES_ANALYST = "single", "roles", "roles_analyst"
 CHAT_MODES = (SINGLE, ROLES, ROLES_ANALYST)
@@ -72,7 +72,7 @@ def _profile(name: str, prefix: str, raw, problems: list[str]) -> HarnessProfile
             problems.append(f"{path}: must be on or off")
         elif value is True or value == "on":
             enabled.append(role)
-            if role == "scout" and base != ROLES_ANALYST:
+            if role == SCOUT and base != ROLES_ANALYST:
                 problems.append(f"{path}: requires base roles_analyst")
             elif base == SINGLE:
                 problems.append(f"{path}: requires a base with roles")

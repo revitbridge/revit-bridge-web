@@ -72,12 +72,12 @@ def test_invalid_and_reserved_names(tmp_path, name):
 @pytest.mark.parametrize("role", ["scout", "reviewer", "looker"])
 def test_role_switch_refusals(tmp_path, base, role):
     path = write_harness(tmp_path, {"x": {"base": base, "roles": {role: True}}})
-    if role == "reviewer" and base != "single":
-        assert load_harness(path).profile("x").roles == ("reviewer",)
+    if (role == "reviewer" and base != "single") or (role == "scout" and base == "roles_analyst"):
+        assert load_harness(path).profile("x").roles == (role,)
         return
     with pytest.raises(ConfigError) as error:
         load_harness(path)
-    if role != "reviewer":
+    if role == "looker":
         assert f"roles.{role}: this version does not run that role yet" in str(error.value)
     if role == "scout" and base != "roles_analyst":
         assert "requires base roles_analyst" in str(error.value)

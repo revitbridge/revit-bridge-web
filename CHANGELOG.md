@@ -8,6 +8,9 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Added
 
+- An opt-in scout on `roles_analyst` profiles looks up requested facts before planning with
+  `get_project_snapshot` and `query`. Its model defaults to the analyst's and can be selected
+  through the settings API or mapped in `models.yml`. Its calls appear in the trace and usage log.
 - An opt-in reviewer checks ready planner cards before delivery or auto-run. It can send one
   card back per request. The settings API accepts a reviewer model selection, and the chat
   stream reports its verdict, stage and usage. Requires `revit-bridge` 0.14.0.
@@ -17,7 +20,9 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Changed
 
-- An older host cannot read settings saved with a reviewer selection and ignores the saved model groups until that selection is removed.
+- A reviewer releases its card when the planner has exhausted its call or time budget.
+  Identical clipped designer messages and requests appear only once in its prompt.
+- A host version that predates the reviewer or scout ignores saved model groups if the settings contain a selection for the newer role. Removing that selection restores compatibility.
 - A budget stop during an auto-run report sends an `error` event on the stream.
   The notice identifies the retained result and explains how to trigger the missing report.
   A model output limit during an auto-run report still breaks off the stream and
