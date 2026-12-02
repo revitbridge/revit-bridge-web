@@ -631,6 +631,7 @@ class Turn:
         self.routing = roles.FALLBACK_ROUTING
         self.mode_sent = False
         self.execution = execution                      # the run this turn reports, if it reports one
+        self.reported_auto_receipt = False
         # The last spec card this turn sent the page: "ready" (accepted: it can be confirmed),
         # "not_ready" (errors, or reconcile not ready), None (no spec event in this turn).
         self.card: str | None = None
@@ -699,6 +700,9 @@ class Turn:
                         f"of this run: say what it did in your next message.")
             if roles.SUPERVISOR in self.ran:
                 # The supervisor sent the task back (its report is above) and the planner ran again.
+                # Inline, the card was already run. A replay can have a new planner card.
+                if self.reported_auto_receipt and (self.auto or self.card is None):
+                    return f"The supervisor's report is above, and the page keeps the execution result{where}."
                 new = {"ready": "the planner's new card is kept: it can still be confirmed and run.",
                        "not_ready": "the planner proposed a new card, but it cannot be confirmed as it stands (it "
                                     "has errors, or its reconcile is not ready)."}
@@ -1270,8 +1274,17 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
     if step:
         yield format_sse_event("plan", plan.event())
     reply = verdict.reply()
+    report = format_sse(reply + "\n\n" if verdict.verdict == roles.RETRY else verdict.report)
+    run.reported_auto_receipt = not step and session.pending_auto_receipt is not None
+    if run.reported_auto_receipt:
+        # Consume at the report yield: a disconnected stream may never resume after it.
+        evidence = execution.get("evidence_id")
+        if isinstance(evidence, str):
+            session.reported_evidence.add(evidence)
+        session.pending_auto_receipt = None
+        session.confirmed_spec = None
+    yield report
     if verdict.verdict != roles.RETRY:
-        yield format_sse(verdict.report)
         session.pending_verdict = verdict.note()
         if verdict.verdict == roles.DONE:
             session.role_task = None
@@ -1291,7 +1304,6 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
             yield run.next_step_question(question, chinese=chinese, allow_skip=bool(step and not completed),
                                          workflow_plan=plan if step and plan.workflow else None)
         return
-    yield format_sse(reply + "\n\n")
     task.retries += 1
     if step:
         step.retries = task.retries
@@ -1818,12 +1830,6 @@ async def chat(req: ChatRequest, request: Request,
                 async with aclosing(logged):
                     async for event in logged:
                         yield event
-                        if req.bridge and event == SSE_DONE and session.pending_auto_receipt is not None:
-                            evidence = session.pending_auto_receipt[1].get("evidence_id")
-                            if isinstance(evidence, str):
-                                session.reported_evidence.add(evidence)
-                            session.pending_auto_receipt = None
-                            session.confirmed_spec = None
         finally:
             run.capture_context.clear()
             if step and req.execution is not None:

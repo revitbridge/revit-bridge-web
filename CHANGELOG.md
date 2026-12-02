@@ -18,6 +18,9 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
   The notice identifies the retained result and explains how to trigger the missing report.
   A model output limit during an auto-run report still breaks off the stream and
   writes its notice to the interaction log.
+- A run the host executed itself counts as reported once the supervisor's report has been
+  sent, not only when the turn ends: a turn that stops after that report no longer has the
+  same run reported again in place of the designer's next message.
 
 ## [0.2.0] - 2026-11-27
 
