@@ -18,6 +18,10 @@ for a model failure, and a final ``event: done`` / ``[DONE]``; the response
 header ``X-Session-Id`` names the server-side session.
 
 An optional scout reads the open model for facts requested by the analyst before the planner starts.
+An optional looker describes visible pictures for a planner without vision. Capture delivery
+events (capture_context, then image_notice when applicable) normally open the stream. When a
+looker is eligible pending routing, they follow its stage end. If routing or an earlier failure
+skips that stage, delivery is reported before the next stage starts or the done or error frame.
 An optional reviewer checks ready planner cards before delivery or automatic execution.
 Its stage nests within the planner's. Immediately before a released card, ``event: review``
 carries ``{verdict: "pass", note}`` for a non-empty note, or ``{verdict: "revise", note,
@@ -138,7 +142,6 @@ import json
 import logging
 import re
 import time
-import unicodedata
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import aclosing
@@ -173,6 +176,8 @@ from backend.selection import SELECTION_WRITERS
 from backend.workflow_run import catalogue as workflow_catalogue
 from backend.config import ROLES_ANALYST as MODE_ROLES_ANALYST, SINGLE as MODE_SINGLE, get_settings
 from backend.config_file import SHOWN_ENTRY_MAX
+from backend.captures import Capture
+from backend.harness.handoffs import has_host_marker, quote_marked_json
 from backend.harness.profiles import BUILTINS, REQUEST_MODES, HarnessProfile
 from backend.harness.spec import REGISTRY, WORKBENCH_LINE, RoleSpec
 from backend import llm as llm_client
@@ -294,7 +299,7 @@ class ChatSketch(BaseModel):
     """Lines the designer drew on a view capture from ``POST /api/v1/bridge/sketch/capture``. The
     host converts the strokes to model coordinates with the frame it kept for that capture and
     appends them to the message as text; ``image`` (the capture with the lines drawn on it, a PNG
-    of the capture's size) is shown to a planner that takes images, and to nothing else."""
+    of the capture's size) can go to a vision-enabled planner or the profile's looker."""
     model_config = ConfigDict(extra="forbid")
 
     capture_id: str = Field(min_length=8, max_length=64, pattern=r"^[0-9a-f]+$")
@@ -622,6 +627,13 @@ class TurnBudgetError(TurnLimitError):
     """The turn stopped before dispatching another model call."""
 
 
+def capture_parts(item: Capture) -> list[dict]:
+    parts = [{"type": "text", "text": "Session capture " + roles.FROM_HOST + ": " + quote_marked_json(item.summary)}]
+    if item.png:
+        parts.append({"type": "image_url", "image_url": {"url": "data:image/png;base64," + item.png}})
+    return parts
+
+
 class Turn:
     """One ``/api/chat`` request: the session, its turn number, the run label, the chat mode it
     runs in, and the model calls made so far (``round`` numbers them across the roles of the
@@ -655,6 +667,8 @@ class Turn:
         self.auto: AutoRun | None = None
         self.question_tools = False
         self.capture_context = []
+        self.capture_entries: list[Capture] = []
+        self.image_notice: str | None = None
         self.calls_log = get_log_store()
         self.round = 0
         self.open_stages: list[tuple[str, str]] = []
@@ -667,7 +681,7 @@ class Turn:
         fallback."""
         if self.session.chinese:
             label = {roles.PLANNER: "规划员", roles.ANALYST: "分析员", roles.SUPERVISOR: "监督员",
-                     roles.REVIEWER: "审稿员", roles.SCOUT: "侦察员"}.get(role, role)
+                     roles.REVIEWER: "审稿员", roles.SCOUT: "侦察员", roles.LOOKER: "看图员"}.get(role, role)
             state = self.limit_state(role)
             return (f"{label}（{target.model}）已用完输出额度（{exc.param} {exc.limit}）。{state} "
                     "可调高模型配置的 max_tokens 或宿主的 LLM_MAX_TOKENS 后重试。")
@@ -830,7 +844,7 @@ class Turn:
     def model_context(self, role: str, messages: list[dict], *, vision: bool) -> list[dict]:
         """Apply the host context to a copy. Session history contains only text."""
         context = list(messages)
-        if role in (roles.REVIEWER, roles.SCOUT):
+        if role in (roles.REVIEWER, roles.SCOUT, roles.LOOKER):
             return context
         plan = self.session.plan if self.bridge else None
         if plan and plan.current:
@@ -969,6 +983,37 @@ class Turn:
                 prompt = "接下来要怎么做？" if session.chinese else "How would you like to proceed?"
                 yield self.next_step_question(prompt, chinese=session.chinese, allow_skip=True, workflow_plan=session.plan)
 
+    def capture_events(self, *, described: bool = False):
+        """Report delivery once, including when the analyst or a limit ends the turn early."""
+        entries, self.capture_entries = self.capture_entries, []
+        if entries:
+            notice = None if described else self.image_notice
+            picture_state = "described" if described else "used"
+            states = {item.id: ("hidden" if item.hidden else notice or (picture_state if item.png else "summary"))
+                      for item in entries}
+            yield format_sse_event("capture_context", {"states": states})
+            if notice:
+                yield format_sse_event("image_notice", {"reason": notice})
+
+    async def looker(self, target: ModelTarget, out: LoopResult):
+        parts = [{"type": "text", "text": roles.looker_text(self.designer_text)}]
+        for item in self.capture_entries:
+            if not item.hidden and item.png:
+                parts.extend(capture_parts(item))
+        messages = [{"role": "system", "content": self.session.role_prompt(roles.LOOKER, build_role_prompt)},
+                    {"role": "user", "content": parts}]
+        yield self.stage(roles.LOOKER, target.model, "start")
+        try:
+            async for frame in self.run_role(REGISTRY[roles.LOOKER], target, messages, out):
+                yield frame
+            if not out.text.strip():
+                _log.warning("Harness profile %s: looker returned an empty description", self.mode)
+        except (TurnLimitError, OutputLimitError):
+            raise
+        except LLMError as exc:
+            _log.warning("Harness profile %s: looker unavailable (%s)", self.mode, type(exc).__name__)
+        yield self.stage(roles.LOOKER, target.model, "end")
+
     async def scout(self, needs: list[str], digest: str, out: LoopResult):
         stage_model = None
         try:
@@ -1052,15 +1097,15 @@ class Turn:
             calls = None
             stats = CallStats()
             started = time.monotonic()
+            if prefix is not None and target.vision == normal_target.vision:
+                context = prefix + messages[initial_length:]
+            else:
+                context = self.model_context(role, messages, vision=target.vision)
+            memory = None if role in (roles.REVIEWER, roles.SCOUT, roles.LOOKER) else self.session.provider_memory
+            self.check_budget(role)
+            self.round += 1
+            this_round = self.round
             try:
-                if prefix is not None and target.vision == normal_target.vision:
-                    context = prefix + messages[initial_length:]
-                else:
-                    context = self.model_context(role, messages, vision=target.vision)
-                self.check_budget(role)
-                self.round += 1
-                this_round = self.round
-                memory = None if role in (roles.REVIEWER, roles.SCOUT) else self.session.provider_memory
                 async for item in stream_completion(llm, context, tools=round_tools, stats=stats,
                                                     memory=memory, **target.options):
                     if isinstance(item, str):
@@ -1079,6 +1124,8 @@ class Turn:
             yield await self.usage(role, llm.model, this_round, stats, started)
             content = "".join(parts)
             out.text = content
+            if role == roles.LOOKER:
+                return  # Only the text is used, including if the provider volunteered a tool call.
             if calls and round_tools is None:
                 # Nothing was offered, so nothing runs: the round ends with the text.
                 _log.warning("not run: %d tool call(s) (%s) from a round without tools "
@@ -1358,7 +1405,15 @@ async def message_roles(run: Turn, targets: dict[str, ModelTarget], text: str, s
     task = roles.next_task(session.role_task, routing) if routing.route == roles.TOOL else None
     if task is not None:
         session.role_task = task
-    message = roles.planner_message(text, routing, session.pending_verdict, scout=scout)
+    looker = None
+    if roles.LOOKER in targets:
+        result = LoopResult()
+        async for frame in run.looker(targets[roles.LOOKER], result):
+            yield frame
+        looker = roles.looker_line(result.text)
+        for frame in run.capture_events(described=looker is not None):
+            yield frame
+    message = roles.planner_message(text, routing, session.pending_verdict, scout=scout, looker=looker)
     selected = next((w for w in candidates if w["name"] == routing.tool), None)
     if selected:
         message += f"\n\nSaved workflow candidate for use_workflow {roles.FROM_HOST}: " + roles.clip(quote_marked_json(selected), 4000)
@@ -1485,20 +1540,6 @@ async def execution_roles(run: Turn, targets: dict[str, ModelTarget], execution:
     task.last = f"{reply}\n\n{out.text}".strip() if verdict.verdict == roles.RETRY else out.text
 
 
-def has_host_marker(text: str) -> bool:
-    # Compare the visible letters and numbers. Whitespace, punctuation and Unicode
-    # presentation characters are not meaningful distinctions in a host marker.
-    def letters(value: str) -> str:
-        return "".join(c for c in unicodedata.normalize("NFKD", value).casefold() if c.isalnum())
-    visible = letters(text)
-    return any(letters(marker) in visible for marker in (roles.FROM_HOST, roles.FORM_MARKER))
-
-
-def quote_marked_json(value: object) -> str:
-    """Keep a marker in designer data inside one quoted JSON value, including lookalikes."""
-    return json.dumps(value, ensure_ascii=True).replace("(", r"\u0028")
-
-
 def selection_block(items: list[dict]) -> str:
     """Keep marked model names as JSON string literals, including normalized lookalikes."""
     def escape_marked(match: re.Match) -> str:
@@ -1568,7 +1609,7 @@ async def clear_captures(session_id: Identifier, request: Request):
                                              "A card targeting a large current selection includes selection_reference with its count, categories, stamp and document_id. "
                                              "The mentions event reports omitted automatic picks by reason in current_selection.omitted. "
                                              "ask_selection starts a selection watch in the active page. Reply with selection_answer and mentions. "
-                                             "view_image carries the capture_id, PNG, view name and dimensions. capture_context reports per-image visibility; image_notice explains disabled image input. "
+                                             "view_image carries the capture_id, PNG, view name and dimensions. capture_context reports per-image delivery, including described when the looker supplied text for the planner. image_notice explains disabled image input. "
                                              "missing_tool offers local navigation choices. "
                                              "A new planner stage can propose the next step in the same stream."}})
 async def chat(req: ChatRequest, request: Request,
@@ -1831,15 +1872,11 @@ async def chat(req: ChatRequest, request: Request,
     turn = session.next_turn()
     run = Turn(session, turn, run_label, req.bridge, profile, execution=req.execution,
                headers=request.headers, designer_text=designer_text)
-    image_notice = None
+    run.capture_entries = context_entries
     if visible_entries:
-        image_notice = "context_disabled" if not settings.capture_context else "vision_unavailable" if not target.vision else None
-        if not image_notice:
-            for item in visible_entries:
-                parts = [{"type": "text", "text": "Session capture " + roles.FROM_HOST + ": " + quote_marked_json(item.summary)}]
-                if item.png:
-                    parts.append({"type": "image_url", "image_url": {"url": "data:image/png;base64," + item.png}})
-                run.capture_context.append((item, parts))
+        run.image_notice = "context_disabled" if not settings.capture_context else "vision_unavailable" if not target.vision else None
+        if not run.image_notice:
+            run.capture_context = [(item, capture_parts(item)) for item in visible_entries]
     approved = None
     if session.auto_assumptions and verified and pending and pending["ask_id"] == session.auto_assumptions[0]:
         if verified[0].get("value") == "accept" and not verified[0].get("other"):
@@ -1914,13 +1951,19 @@ async def chat(req: ChatRequest, request: Request,
             except LLMError as exc:
                 for frame in run.close():
                     yield frame
+                for frame in run.capture_events():
+                    yield frame
                 yield format_sse_event("error", {"detail": str(exc)})
                 return
             except Exception:
                 # The turn breaks off as the one loop's does, the open stage closed first.
                 for frame in run.close():
                     yield frame
+                for frame in run.capture_events():
+                    yield frame
                 raise
+            for frame in run.capture_events():
+                yield frame
             yield SSE_DONE
     else:
         log_model = llm.model
@@ -1956,12 +1999,18 @@ async def chat(req: ChatRequest, request: Request,
             yield SSE_DONE
 
     async def with_auto_reports():
-        if context_entries:
-            states = {item.id: ("hidden" if item.hidden else image_notice or ("used" if item.png else "summary"))
-                      for item in context_entries}
-            yield format_sse_event("capture_context", {"states": states})
-        if image_notice:
-            yield format_sse_event("image_notice", {"reason": image_notice})
+        if (roles.LOOKER in profile.roles and req.message and not stop_reply and not resume_workflow
+                and not (step and plan.workflow) and run.image_notice == "vision_unavailable"
+                and any(item.png for item in visible_entries)):
+            try:
+                looker = await resolve_model(roles.LOOKER, request.headers)
+                if looker.llm.configured and looker.vision:
+                    targets[roles.LOOKER] = looker
+            except LLMError as exc:
+                _log.warning("Harness profile %s: looker unavailable (%s)", run.mode, type(exc).__name__)
+        if roles.LOOKER not in targets:
+            for frame in run.capture_events():
+                yield frame
         async with aclosing(generate()) as frames:
             async for frame in frames:
                 if frame != SSE_DONE or not run.auto or run.auto.receipt is None:

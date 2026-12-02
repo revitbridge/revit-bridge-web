@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from backend.config_file import ConfigError, ENTRY_NAME, entry_label, read_config_file, shown_field
-from backend.harness.names import ALL_ROLES, CHAT_ROLES, EXTRA_ROLES, IMPLEMENTED_EXTRA_ROLES, SCOUT
+from backend.harness.names import ALL_ROLES, CHAT_ROLES, EXTRA_ROLES, IMPLEMENTED_EXTRA_ROLES, REVIEWER, SCOUT
 
 SINGLE, ROLES, ROLES_ANALYST = "single", "roles", "roles_analyst"
 CHAT_MODES = (SINGLE, ROLES, ROLES_ANALYST)
@@ -45,13 +45,13 @@ class Harness:
                              for p in self.profiles.values()], "roles": list(ALL_ROLES)}
 
 
-def _mapping(value, prefix: str, fields: tuple[str, ...], problems: list[str]) -> dict:
+def _mapping(value, prefix: str, fields: tuple[str, ...], problems: list[str], *, allowed: str = "only") -> dict:
     if not isinstance(value, dict):
         problems.append(f"{prefix}: must be a mapping")
         return {}
     for key in value:
         if key not in fields:
-            problems.append(f"{prefix}: {shown_field(key)} is not a field here (only {', '.join(fields)})")
+            problems.append(f"{prefix}: {shown_field(key)} is not a field here ({allowed} {', '.join(fields)})")
     return value
 
 
@@ -79,8 +79,9 @@ def _profile(name: str, prefix: str, raw, problems: list[str]) -> HarnessProfile
             if role not in IMPLEMENTED_EXTRA_ROLES:
                 problems.append(f"{path}: this version does not run that role yet")
 
-    escalation_roles = (*CHAT_ROLES, *IMPLEMENTED_EXTRA_ROLES)
-    entries = _mapping(data.get("escalate", {}), f"{prefix}.escalate", escalation_roles, problems)
+    escalation_roles = (*CHAT_ROLES, REVIEWER, SCOUT)  # Roles with a retry or JSON repair.
+    entries = _mapping(data.get("escalate", {}), f"{prefix}.escalate", escalation_roles, problems,
+                       allowed="only roles with a repair or retry:")
     if "escalate" in data and base == SINGLE:
         problems.append(f"{prefix}.escalate: not allowed with base single")
     escalate = {}

@@ -33,6 +33,11 @@ profiles:
   #   base: roles_analyst
   #   roles: {scout: on}
   #   escalate: {scout: strong}  # Only the JSON repair uses this entry.
+  # The looker needs its own vision-capable entry under roles: in models.yml
+  # or a page selection of a model with vision enabled.
+  # pictured:
+  #   base: roles
+  #   roles: {looker: on}
 
 # Uncomment to run this profile for auto, including cloud visitors.
 # default: measured

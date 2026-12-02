@@ -8,6 +8,9 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Added
 
+- Profiles on either roles base can enable a vision-capable looker to describe visible
+  captures and sketch pictures for a text-only planner. The stream and usage records
+  identify its call. The capture caption reports when a description reached the planner.
 - An opt-in scout on `roles_analyst` profiles looks up requested facts before planning with
   `get_project_snapshot` and `query`. Its model defaults to the analyst's and can be selected
   through the settings API or mapped in `models.yml`. Its calls appear in the trace and usage log.
@@ -22,7 +25,10 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 - A reviewer releases its card when the planner has exhausted its call or time budget.
   Identical clipped designer messages and requests appear only once in its prompt.
-- A host version that predates the reviewer or scout ignores saved model groups if the settings contain a selection for the newer role. Removing that selection restores compatibility.
+- A settings store with a scout or looker selection is unreadable by an older host that predates
+  the selected role. The same applies to reviewer selections. Clear the selection before downgrading.
+- Scout hand-offs match the needs shown to the scout and trim missing entries before facts.
+  Scout facts and looker descriptions quote embedded host markers.
 - A budget stop during an auto-run report sends an `error` event on the stream.
   The notice identifies the retained result and explains how to trigger the missing report.
   A model output limit during an auto-run report still breaks off the stream and

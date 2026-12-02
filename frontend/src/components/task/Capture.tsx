@@ -31,6 +31,7 @@ export default function Capture({ image, hidden, older, expired, toggle }: {
   }, [open])
   const reason = hidden ? t('Hidden from model') : image.context_reason === 'context_disabled' ? t('Capture context is disabled')
     : image.context_reason === 'vision_unavailable' ? t('Image input is disabled for this planner')
+    : image.context_reason === 'described' ? t('Described for the planner')
     : expired || image.context_reason === 'unavailable' ? t('Capture no longer in context')
     : older || image.context_reason === 'summary' ? t('Only the view name and dimensions are used') : t('Used as context')
   return <figure className="chat-capture">

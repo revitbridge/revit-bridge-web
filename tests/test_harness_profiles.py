@@ -70,15 +70,16 @@ def test_invalid_and_reserved_names(tmp_path, name):
 
 @pytest.mark.parametrize("base", ["single", "roles", "roles_analyst"])
 @pytest.mark.parametrize("role", ["scout", "reviewer", "looker"])
-def test_role_switch_refusals(tmp_path, base, role):
+def test_role_switch_refusals(tmp_path, base, role, monkeypatch):
     path = write_harness(tmp_path, {"x": {"base": base, "roles": {role: True}}})
-    if (role == "reviewer" and base != "single") or (role == "scout" and base == "roles_analyst"):
+    if base == "roles_analyst" or (base == "roles" and role != "scout"):
         assert load_harness(path).profile("x").roles == (role,)
+        monkeypatch.setattr("backend.harness.profiles.IMPLEMENTED_EXTRA_ROLES", ())
+        with pytest.raises(ConfigError, match=f"roles.{role}: this version does not run that role yet"):
+            load_harness(path)
         return
     with pytest.raises(ConfigError) as error:
         load_harness(path)
-    if role == "looker":
-        assert f"roles.{role}: this version does not run that role yet" in str(error.value)
     if role == "scout" and base != "roles_analyst":
         assert "requires base roles_analyst" in str(error.value)
     elif base == "single":

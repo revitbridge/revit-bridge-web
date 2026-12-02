@@ -362,6 +362,7 @@ const zh: Record<string, string> = {
   "Host models use the configured role mappings.": "宿主按角色配置使用模型。",
   "How the chat runs your requests: one model, or roles with their own models": "选择单模型或分角色处理请求",
   "Id": "编号",
+  "Described for the planner": "已转述给规划员",
   "Image input is disabled for this planner": "当前规划模型未启用图像输入",
   "Image input is disabled for this planner. Your text was sent.": "当前规划模型未启用图像输入，已仅发送文字。",
   "Import": "导入",
