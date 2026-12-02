@@ -1,6 +1,8 @@
 """Shared fixtures: an isolated DATA_DIR and a fresh app per test."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,6 +21,21 @@ def _no_dns(monkeypatch):
         return ["93.184.215.14"]
 
     monkeypatch.setattr(llm, "resolve_addresses", public)
+
+
+@pytest.fixture
+def steady_snapshot_clock(monkeypatch):
+    """The package's snapshot reports ``duration_ms`` 0, one digit as in the recorded bytes.
+
+    ``take_snapshot`` (``revit_bridge.snapshot.project``) times itself with ``time.monotonic``.
+    A byte comparison zeroes the value in the text, but the ``get_project_snapshot`` tool event
+    also reports the result's ``size``, one longer when the duration has two digits. Only that
+    module's clock stops: the event loop, the Revit client's timeouts and the host's own ``ms``
+    keep the real one. The stand-in has ``monotonic`` only: should the package read anything
+    else from ``time`` there, the snapshot fails and so does the comparison, and without a
+    module-level ``time`` the fixture itself fails."""
+    from revit_bridge.snapshot import project
+    monkeypatch.setattr(project, "time", SimpleNamespace(monotonic=lambda: 0.0))
 
 
 @pytest.fixture(autouse=True)
