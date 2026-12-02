@@ -1,6 +1,7 @@
 /* The spec card and the execution view, rendered from the events' shapes (no browser needed). */
 
 import { renderToStaticMarkup } from 'react-dom/server'
+import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExecutionResult, HostEvent, Question, TaskSpec } from '../../types/api'
 import type { TraceEvent } from '../../types/hostv2'
@@ -89,6 +90,32 @@ describe('card reviews in the reply', () => {
       renderCards={i => i === state.cardMessage ? [<span key="card">Released card</span>] : []} />)
     expect(html).toMatch(/First attempt\..*The reviewer sent the card back to the planner: \[fix\]\(url\).*Another attempt\..*Released card/s)
     expect(html).not.toContain('href="url"')
+  })
+
+  it.each(['pass', 'revise', 'returned'] as const)('opens the full plain text of a long %s note', async kind => {
+    const firstLine = 'Check the upper level and the wall height. '.repeat(5)
+    const note = firstLine + '\nKeep <b>this</b> as text.'
+    const events = async function* (): AsyncGenerator<HostEvent> {
+      yield { type: 'review', verdict: kind === 'pass' ? 'pass' : 'revise', sent_back: kind === 'returned', note }
+      yield card
+    }
+    const flow = createTaskFlow({ events, api })
+    await flow.send('check')
+    const state = flow.store.getState()
+    const html = kind === 'returned' ? renderToStaticMarkup(<ChatPanel title="Chat" transcript={state.bridge} />)
+      : render(state.proposal!, canConfirm(state))
+    const notice = JSDOM.fragment(html).querySelector(`.card-review.is-${kind}`)!
+    if (kind === 'returned') expect(notice.getAttribute('role')).toBe('status')
+    const details = notice.querySelector('details')!
+    const summary = details.querySelector('summary')!
+    const prefix = { pass: 'Reviewer: ', revise: "Reviewer's reservation: ", returned: 'The reviewer sent the card back to the planner: ' }[kind]
+    expect(summary.textContent).toBe(prefix + firstLine)
+    expect(summary.title).toBe(prefix + note)
+    expect(details.open).toBe(false)
+    summary.click()
+    expect(details.open).toBe(true)
+    expect(details.querySelector('p')?.textContent).toBe(prefix + note)
+    expect(details.querySelector('b')).toBeNull()
   })
 
   it('shows a standalone send-back when no later card arrives', async () => {

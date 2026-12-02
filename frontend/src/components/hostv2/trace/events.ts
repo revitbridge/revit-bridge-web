@@ -1,3 +1,4 @@
+import { EXTRA_ROLES } from '../../../config'
 import type { Role, StageEvent, ToolEvent, TraceEvent, UsageEvent } from '../../../types/hostv2'
 
 /** The latest event wins; a tool keeps its first position in the timeline. */
@@ -33,7 +34,7 @@ export function interruptOpen(events: readonly TraceEvent[]): TraceEvent[] {
     if (tool.status === 'running') extra.push({ ...tool, status: 'interrupted' })
   }
   for (const stage of openStages(events).reverse()) {
-    extra.push({ ...stage, status: 'interrupted', ...(stage.receivedAt !== undefined ? { receivedAt: performance.now() } : {}) })
+    extra.push({ ...stage, status: 'interrupted' })
   }
   return extra.length > 0 ? [...events, ...extra] : events as TraceEvent[]
 }
@@ -52,15 +53,14 @@ export function truncatedArgs(args: Record<string, unknown>): TruncatedArgs | nu
 export interface TraceGroup {
   type: 'group'
   stage?: StageEvent
-  startedAt?: number
   nested: boolean
-  items: (TraceGroup | ToolEvent | UsageEvent)[]
+  items: (TraceGroup | ToolEvent)[]
   readonly tools: ToolEvent[]
 }
 
 function traceGroup(stage?: StageEvent, parent?: TraceGroup): TraceGroup {
   const group: TraceGroup = {
-    type: 'group', stage, startedAt: stage?.receivedAt, nested: !!parent, items: [],
+    type: 'group', stage, nested: !!parent, items: [],
     get tools() { return this.items.filter(item => item.type === 'tool') },
   }
   parent?.items.push(group)
@@ -80,11 +80,14 @@ export function groupTraceEvents(events: readonly TraceEvent[]): TraceGroup[] {
   for (const event of events) {
     if (event.type === 'stage') {
       const current = active.get(event.role)
-      if (event.status !== 'start' && current?.stage) {           // end, or interrupted
-        current.stage = { ...event, model: current.stage.model }
+      if (event.status !== 'start' && current) {           // end, or interrupted
+        current.stage = { ...event }
         active.delete(event.role)
       } else {
-        const group = traceGroup(event, [...active.values()].at(-1))
+        const parent = [...active.values()].at(-1)
+        // Overlapping built-in stages have always been sibling groups.
+        const nested = EXTRA_ROLES.some(role => role === event.role || role === parent?.stage?.role)
+        const group = traceGroup(event, nested ? parent : undefined)
         groups.push(group)
         if (event.status === 'start') {
           active.delete(event.role)          // re-insert: the Map's order is the opening order
@@ -92,9 +95,7 @@ export function groupTraceEvents(events: readonly TraceEvent[]): TraceGroup[] {
         }
       }
       ungrouped = undefined
-    } else if (event.type === 'usage') {
-      active.get(event.role)?.items.push(event)
-    } else if (!seen.has(event.id)) {
+    } else if (event.type === 'tool' && !seen.has(event.id)) {
       let group = active.get(event.role) ?? [...active.values()].at(-1)
       if (!group) {
         if (!ungrouped) {

@@ -19,6 +19,7 @@ import { TraceTimeline } from '../hostv2/trace'
 import { replyRole } from '../hostv2/trace/events'
 import Markdown from '../shared/Markdown'
 import PlanChecklist from './PlanChecklist'
+import ReviewNote from './ReviewNote'
 import Icon from '../shared/Icon'
 import ProjectContext from './ProjectContext'
 import { useContextLayout } from '../shared/usePanelLayout'
@@ -105,7 +106,7 @@ function ReplyText({ message, cards }: { message: ChatMessage; cards?: ReactNode
     return <>
       <div className="markdown-body"><Markdown>{message.content.slice(0, returned.textOffset)}</Markdown></div>
       {cards?.slice(0, returned.cardsBefore)}
-      <p className="card-review is-returned" title={notice}>{notice}</p>
+      <ReviewNote kind="returned" text={notice} />
       <div className="markdown-body"><Markdown>{message.content.slice(returned.textOffset)}</Markdown></div>
     </>
   }

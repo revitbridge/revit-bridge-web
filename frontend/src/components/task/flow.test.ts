@@ -548,6 +548,18 @@ describe('the task flow', () => {
 })
 
 describe('the trace of each reply', () => {
+  it('keeps the spec-only placeholder for a card released after a send-back', async () => {
+    const host = scriptedHost([{ type: 'review', verdict: 'revise', sent_back: true, note: 'Check the level' }, specEvent, { type: 'done' }])
+    const flow = createTaskFlow({ events: host.events, api: fakeApi() })
+    await flow.send('check')
+    const state = flow.store.getState()
+    expect(state.bridge.messages.at(-1)).toMatchObject({
+      content: '(the model proposed a spec: see the card below)',
+      reviewReturn: { note: 'Check the level', textOffset: 0, cardsBefore: 0 },
+    })
+    expect(state.proposal?.spec).toEqual(spec)
+  })
+
   it('resumes the planner after review and interrupts both stages on a broken stream', async () => {
     const frames = [
       '{"role":"planner","status":"start","model":"large"}',

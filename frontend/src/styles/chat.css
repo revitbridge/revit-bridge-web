@@ -66,8 +66,10 @@
 .context-section .helper-text { line-height: 1.6; }
 .spec-card.card,.inline-form,.selection-watch,.task-plan,.chat-capture { padding: var(--s4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
 .spec-card.card { box-shadow: none; padding: var(--s4); border-top: 3px solid var(--accent); }
-.card-review { min-width: 0; max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--sm); color: var(--faint); }
-.card-review.is-revise,.card-review.is-returned { padding: var(--s1) var(--s2); border-inline-start: 2px solid var(--warning); color: var(--warning); }
+.card-review { min-width: 0; max-width: 100%; margin: 0; font-size: var(--sm); color: var(--faint); }
+.card-review summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; list-style-position: inside; cursor: pointer; }
+.card-review details > p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-review.is-revise,.chat-bubble > .card-review.is-returned { padding: var(--s1) var(--s2); border-inline-start: 2px solid var(--warning); color: var(--warning); }
 .card-review.is-revise { background: var(--warning-bg); }
 .spec-table { overflow-wrap: anywhere; }
 .spec-table .evidence { color: var(--faint); }

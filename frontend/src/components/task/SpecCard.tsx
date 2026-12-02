@@ -9,6 +9,7 @@ import { planStatus } from './plan'
 import { browserLanguage } from '../../utils/language'
 import { showValue, tokenPrefix } from './format'
 import { ExecutionView, TamperDemo } from './ExecutionPanel'
+import ReviewNote from './ReviewNote'
 
 interface Props {
   execution?: ExecutionResult | null
@@ -91,7 +92,7 @@ export default function SpecCard({ proposal, canConfirm, confirming, confirmErro
         </span>
       </div>
 
-      {review && reviewText && <p className={`card-review is-${review.verdict}`} title={reviewText}>{reviewText}</p>}
+      {review && reviewText && <ReviewNote kind={review.verdict} text={reviewText} />}
       <p className="section-copy small" style={{ margin: 0 }}>
         {spec.action.kind === 'run_tool'
           ? <>{uiText("Pack")} <code>{spec.action.tool}</code> (run_tool)</>

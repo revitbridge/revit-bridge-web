@@ -364,8 +364,9 @@ export function createTaskFlow(deps: FlowDeps) {
     if (side === 'bridge' && getState().proposal?.run === 'auto' && !getState().execution) {
       setState(s => s.proposal ? { proposal: { ...s.proposal, awaitingReceipt: true } } : {})
     }
-    if (!reply && !sawForm && !sawPlan && !sawImage && !getState()[side].messages.at(-1)?.reviewReturn) {
-      show(uiText(cardCount ? SPEC_ONLY_REPLY : NO_RESPONSE))
+    if (!reply && !sawForm && !sawPlan && !sawImage) {
+      if (cardCount) show(uiText(SPEC_ONLY_REPLY))
+      else if (!getState()[side].messages.at(-1)?.reviewReturn) show(uiText(NO_RESPONSE))
     }
     // However the stream ended (done, error, abort, broken off): a tool or stage still open
     // will never be closed by the server now - mark it interrupted.

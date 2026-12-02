@@ -16,8 +16,6 @@ const zh: Record<string, string> = {
   "Uses the planner's model unless the host maps this role.": "默认使用规划员的模型，除非宿主为此角色单独指定模型。",
   "Uses the analyst's model unless the host maps this role.": "默认使用分析员的模型，除非宿主为此角色单独指定模型。",
   "Runs only when its model can read images and the planner's cannot.": "仅当看图员的模型能读取图像而规划员的模型不能时运行。",
-  "Call {0} · {1} · {2} in / {3} out · {4} ms": "第 {0} 次调用 · {1} · 输入 {2} / 输出 {3} · {4} 毫秒",
-  "{0} ms elapsed": "已用 {0} 毫秒",
   "Optimize text": "优化文字",
   "Text suggestion received.": "已收到文字建议。",
   "Current": "当前",

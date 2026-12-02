@@ -268,7 +268,7 @@ export async function* chatEvents(request: HostRequest, signal?: AbortSignal): A
   for await (const frame of sseFrames(resp.body!)) {
     const event = parseSseFrame(frame)
     if (!event) continue
-    yield event.type === 'stage' ? { ...event, receivedAt: performance.now() } : event
+    yield event
     if (event.type === 'done' || event.type === 'error') return
   }
 }

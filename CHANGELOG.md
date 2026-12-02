@@ -8,7 +8,7 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Added
 
-- Chat shows nested harness stages, per-model usage and card review notes, with profile descriptions and model selectors for enabled roles.
+- Chat shows nested harness stages, expandable card review notes, and model subtotals for role rows that used multiple models. Profiles describe their enabled roles and offer model selectors.
 - Profiles on either roles base can enable a vision-capable looker to describe visible
   captures and sketch pictures for a text-only planner. The stream and usage records
   identify its call. The capture caption reports when a description reached the planner.

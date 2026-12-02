@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { EXTRA_ROLES } from '../../../config'
 import { roleLabel, uiText } from '../../../utils/strings'
 import type { StageEvent, ToolEvent, TraceEvent } from '../../../types/hostv2'
@@ -50,32 +49,19 @@ function ToolRow({ tool }: { tool: ToolEvent }) {
   )
 }
 
-function Elapsed({ start, end }: { start: number; end?: number }) {
-  const [now, setNow] = useState(start)
-  useEffect(() => {
-    if (end !== undefined) return
-    const timer = window.setInterval(() => setNow(performance.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [end])
-  return <span className="hostv2-trace-metric">{uiText('{0} ms elapsed', Math.max(0, Math.round((end ?? now) - start)))}</span>
-}
-
-function StageGroup({ group }: { group: TraceGroup }) {
+function StageGroup({ group, level = 3 }: { group: TraceGroup; level?: number }) {
   const stage = group.stage
+  const Heading = `h${Math.min(level, 6)}` as 'h3' | 'h4' | 'h5' | 'h6'
   return <div className="hostv2-trace-group">
-    {stage && <h3 className="hostv2-trace-stage">
+    {stage && <Heading className="hostv2-trace-stage" aria-level={level > 6 ? level : undefined}>
       <span data-role={EXTRA_ROLES.find(role => role === stage.role)}>{roleLabel(stage.role)}</span>
       <span className="hostv2-trace-model">{stage.model}</span>
-      {group.startedAt !== undefined && <Elapsed start={group.startedAt} end={stage.status === 'start' ? undefined : stage.receivedAt} />}
       <span className={`hostv2-trace-stage-state is-${stage.status}`}>{uiText(STAGE_STATE[stage.status])}</span>
-    </h3>}
+    </Heading>}
     {group.items.length > 0 && <ol className="hostv2-trace-tools">
-      {group.items.map((item, i) => {
-        if (item.type === 'tool') return <ToolRow key={'tool-' + item.id} tool={item} />
-        if (item.type === 'group') return <li className="hostv2-nested-stage" key={i}><StageGroup group={item} /></li>
-        return <li key={i}><span className="hostv2-trace-metric">{uiText('Call {0} · {1} · {2} in / {3} out · {4} ms',
-          item.round, item.model, item.input ?? '-', item.output ?? '-', item.ms)}</span></li>
-      })}
+      {group.items.map((item, i) => item.type === 'tool'
+        ? <ToolRow key={'tool-' + item.id} tool={item} />
+        : <li className="hostv2-nested-stage" key={i}><StageGroup group={item} level={level + 1} /></li>)}
     </ol>}
   </div>
 }

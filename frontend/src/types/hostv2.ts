@@ -9,7 +9,6 @@ export interface StageEvent {
   role: Role
   model: string
   status: 'start' | 'end' | 'interrupted'
-  receivedAt?: number   // monotonic browser time, when reading a live stream
 }
 
 /* args: the arguments as the model gave them, or, when their JSON text is long,

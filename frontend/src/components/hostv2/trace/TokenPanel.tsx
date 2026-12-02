@@ -1,17 +1,18 @@
+import { EXTRA_ROLES } from '../../../config'
 import { roleLabel, uiText } from '../../../utils/strings'
-import type { UsageEvent } from '../../../types/hostv2'
+import type { Role, UsageEvent } from '../../../types/hostv2'
 import { sumUsage, type UsageTotal } from './events'
 import './trace.css'
 
+const roles: Role[] = ['analyst', 'scout', 'looker', 'planner', 'reviewer', 'supervisor']
 // A count the provider did not report is '-', as on the Token page - never 0.
 const format = (value: number | null) => value === null ? '-' : value.toLocaleString('en-US')
 const rate = (value: number | null) => value === null ? '-' : `${(value * 100).toFixed(1)}%`
 
-function UsageRow({ total, role, showRole, model }: { total: UsageTotal; role: string; showRole: boolean; model?: string }) {
+function UsageRow({ total, role, model }: { total: UsageTotal; role?: Role | 'Total'; model?: string }) {
   return (
-    <tr data-role={role}>
-      {showRole && <th scope="row">{roleLabel(role)}</th>}
-      {model !== undefined && <td data-label={uiText('Model')}>{model}</td>}
+    <tr data-role={EXTRA_ROLES.find(extra => extra === role)}>
+      {role && <th scope="row">{roleLabel(role)}{model !== undefined && <small> - {model}</small>}</th>}
       <td data-label={uiText("Input")}>{format(total.input)}</td>
       <td data-label={uiText("Cache read")}>{format(total.cache_read)}</td>
       <td data-label={uiText("Hit rate")}>{rate(total.cache_hit_rate)}</td>
@@ -22,16 +23,21 @@ function UsageRow({ total, role, showRole, model }: { total: UsageTotal; role: s
   )
 }
 
-function UsageColumn({ title, events }: { title: string; events: UsageEvent[] }) {
-  const total = sumUsage(events)
+function RoleRows({ role, events }: { role: Role; events: UsageEvent[] }) {
   const byModel = new Map<string, UsageEvent[]>()
   for (const event of events) {
-    const key = JSON.stringify([event.role, event.model])
-    const group = byModel.get(key)
+    const group = byModel.get(event.model)
     if (group) group.push(event)
-    else byModel.set(key, [event])
+    else byModel.set(event.model, [event])
   }
-  const showRole = byModel.size > 1 || events.some(event => event.role !== 'planner')
+  return [...byModel].map(([model, calls]) => (
+    <UsageRow key={model} role={role} model={byModel.size > 1 ? model : undefined} total={sumUsage(calls)} />
+  ))
+}
+
+function UsageColumn({ title, events }: { title: string; events: UsageEvent[] }) {
+  const total = sumUsage(events)
+  const showRole = events.some(event => event.role !== 'planner')
   return (
     <section className="hostv2-token-column" aria-label={title}>
       <h3>{title}</h3>
@@ -39,7 +45,6 @@ function UsageColumn({ title, events }: { title: string; events: UsageEvent[] })
         <caption className="hostv2-trace-sr-only">{title} {uiText("token usage")}</caption>
         <thead><tr>
           {showRole && <th scope="col">{uiText("Role")}</th>}
-          {events.length > 0 && <th scope="col">{uiText('Model')}</th>}
           <th scope="col">{uiText("Input")}</th>
           <th scope="col">{uiText("Cache read")}</th>
           <th scope="col">{uiText("Hit rate")}</th>
@@ -48,10 +53,10 @@ function UsageColumn({ title, events }: { title: string; events: UsageEvent[] })
           <th scope="col">{uiText("Calls")}</th>
         </tr></thead>
         <tbody>
-          {showRole && [...byModel].map(([key, calls]) => (
-            <UsageRow key={key} role={calls[0].role} model={calls[0].model} showRole total={sumUsage(calls)} />
+          {showRole && roles.map(role => (
+            <RoleRows key={role} role={role} events={events.filter(event => event.role === role)} />
           ))}
-          <UsageRow total={total} role="Total" showRole={showRole} model={showRole ? '' : events[0]?.model} />
+          <UsageRow total={total} role={showRole ? 'Total' : undefined} />
         </tbody>
       </table>
     </section>

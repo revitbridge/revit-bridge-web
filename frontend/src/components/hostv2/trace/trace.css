@@ -20,7 +20,7 @@
 
 .hostv2-trace-model,
 .hostv2-trace-stage-state,
-.hostv2-trace-metric { color: var(--mid); font-weight: 400; overflow-wrap: anywhere; }
+.hostv2-trace-metric { color: var(--mid); font-weight: 400; }
 .hostv2-trace-stage-state { margin-left: auto; }
 .hostv2-trace-tools { margin: 0; padding: 0; list-style: none; }
 
@@ -117,7 +117,7 @@
 
 .hostv2-token-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s4);
   padding: 0 var(--s3) var(--s3);
 }
@@ -128,7 +128,8 @@
 .hostv2-token-table th,
 .hostv2-token-table td { padding: var(--s1) var(--s1); text-align: left; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 .hostv2-token-table th { color: var(--mid); font-weight: 500; }
-.hostv2-token-table th[scope="row"] { color: var(--role-color, var(--mid)); }
+.hostv2-token-table tr[data-role] th[scope="row"] { color: var(--role-color); }
+.hostv2-token-table th small { color: var(--mid); font-weight: 400; }
 .hostv2-token-table tbody tr:last-child { font-weight: 600; }
 
 .hostv2-trace-sr-only {
