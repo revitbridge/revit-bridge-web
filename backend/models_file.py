@@ -70,7 +70,7 @@ import dataclasses
 import logging
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -466,6 +466,12 @@ def runtime_profiles(settings: WebSettings, models: ModelsFile | None) -> ModelS
         return ModelStore()
 
 
+def bound_key(url: str, settings: WebSettings, profiles: Iterable[Profile | None]) -> str:
+    if url and url == settings.llm_base_url and settings.llm_api_key:
+        return settings.llm_api_key
+    return next((p.key for p in profiles if p and p.base_url == url and p.key), "")
+
+
 def server_model(settings: WebSettings, entry: ModelEntry | None, profile: Profile | None) -> LLMSettings:
     if entry:
         # models.yml chooses the environment variable for this entry. Its key
@@ -475,11 +481,9 @@ def server_model(settings: WebSettings, entry: ModelEntry | None, profile: Profi
         return LLMSettings(url, profile.model if profile else entry.model, key or (profile.key if profile else ""))
     url = settings.llm_base_url or (profile.base_url if profile else "")
     model = settings.llm_model or (profile.model if profile else "")
-    env_key = settings.llm_api_key if url and url == settings.llm_base_url else ""
-    file_key = profile.key if profile and profile.base_url == url else ""
-    if not env_key and has_credential(model, settings.llm_api_key):
+    if (not url or url != settings.llm_base_url) and has_credential(model, settings.llm_api_key):
         model = ""  # A misplaced environment key cannot travel as a public model name either.
-    return LLMSettings(url, model, env_key or file_key)
+    return LLMSettings(url, model, bound_key(url, settings, (profile,)))
 
 
 def file_target(llm: LLMSettings, entry: ModelEntry, default_limit: int | None) -> ModelTarget:

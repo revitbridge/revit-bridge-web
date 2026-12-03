@@ -1,10 +1,11 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { apiFetch, BridgeApiError } from '../../api/client'
 import { getConfig, ROLES, selectorRoles } from '../../config'
 import { roleLabel } from '../../utils/strings'
 import { canUseBrowserModel, useSessionStore } from '../../store'
 import { browserLanguage } from '../../utils/language'
 import { ModelSelectors } from '../connect/ModelPopover'
+import DiscoverModelField from './DiscoverModelField'
 import { applyModelDetails, endpoint, subscribeModelDetails, type LibraryModel, type ModelDetails as Details, type Scope } from '../connect/modelLibrary'
 
 const labels = {
@@ -100,12 +101,17 @@ function Editor({ details, role, onChange }: { details: Details; role: Scope; on
 
 const blankEntry = { name: '', base_url: '', model: '', api_key: '', api: 'chat', vision: false }
 
-function ModelLibrary({ entries }: { entries: LibraryModel[] }) {
+function ModelLibrary({ entries, hostUrls }: { entries: LibraryModel[]; hostUrls: string[] }) {
   const t = labels[browserLanguage()]
   const formId = useId()
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [draft, setDraft] = useState(blankEntry)
+  const saved = editing ? entries.find(entry => entry.source === 'saved' && entry.name === draft.name) : undefined
+  const url = draft.base_url.trim().replace(/\/+$/, '')
+  const fillSingle = useCallback((model: string) => {
+    setDraft(current => current.model ? current : { ...current, model })
+  }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   function reset() {
@@ -158,8 +164,10 @@ function ModelLibrary({ entries }: { entries: LibraryModel[] }) {
           value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <label>{t.url}<input className="input-field" required type="url" value={draft.base_url}
           onChange={e => setDraft({ ...draft, base_url: e.target.value })} /></label>
-        <label>{t.model}<input className="input-field" required value={draft.model}
-          onChange={e => setDraft({ ...draft, model: e.target.value })} /></label>
+        <DiscoverModelField label={t.model} model={draft.model} baseUrl={draft.base_url} apiKey={draft.api_key}
+          entry={saved?.base_url === url ? saved.name : undefined}
+          auto={!!draft.api_key || !!saved?.key_set || hostUrls.includes(url)}
+          onChange={model => setDraft({ ...draft, model })} onSingle={fillSingle} />
         <label>{t.api}<select value={draft.api} onChange={e => setDraft({ ...draft, api: e.target.value })}>
           <option>chat</option><option>responses</option></select></label>
         <label><input type="checkbox" checked={draft.vision} onChange={e => setDraft({ ...draft, vision: e.target.checked })} />{t.images}</label>
@@ -201,7 +209,8 @@ function ServerModels({ token }: { token: string }) {
         <small className="badge">{model.key_set
           ? t.present + (model.key_tail ? ' ••••' + model.key_tail : '') : t.missing}</small></li>
     })}</ul>
-    {details.library && <ModelLibrary entries={details.library} />}
+    {details.library && <ModelLibrary entries={details.library}
+      hostUrls={[...Object.values(details.models), ...Object.values(details.saved)].map(profile => profile.base_url)} />}
     <details className="model-advanced"><summary>{t.advanced}</summary>
     <p>{details.configured ? t.env : t.noModel}</p>
     <label>{t.scope} <select value={role} onChange={e => setRole(e.target.value as Scope)}>

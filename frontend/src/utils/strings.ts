@@ -2,6 +2,16 @@ import { browserLanguage } from './language'
 import { EXTRA_ROLES } from '../config'
 
 const zh: Record<string, string> = {
+  "Refresh models": "刷新模型列表",
+  "Looking up models...": "正在查询模型...",
+  "{0} models available": "有 {0} 个可用模型",
+  "{0} models available, list cut at 500": "有 {0} 个可用模型，仅显示前 500 个",
+  "The key was not accepted by this endpoint.": "此接口未接受该密钥。",
+  "This endpoint does not list its models: type the model name.": "此接口不提供模型列表，请输入模型名称。",
+  "The endpoint took too long to reply. Try again or type the model name.": "接口响应超时，请重试或输入模型名称。",
+  "The endpoint could not be reached. Check the URL or type the model name.": "无法连接到接口，请检查地址或输入模型名称。",
+  "The endpoint's model list could not be read: type the model name.": "无法读取此接口的模型列表，请输入模型名称。",
+  "Too many model lookups. Try again in a minute.": "模型查询过于频繁，请在一分钟后重试。",
   "Optimizer": "优化员",
   "Reviewer": "审稿员",
   "reviewer": "审稿员",

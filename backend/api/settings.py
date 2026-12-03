@@ -1,22 +1,27 @@
 """Model settings. Only the boolean status is public on cloud deployments."""
+import asyncio
 from contextlib import contextmanager
 import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from starlette.datastructures import MutableHeaders
 
-from backend.api.errors import ApiError, ErrorBody
+from backend.api.errors import ApiError, ErrorBody, responses
 from backend.api.logs import verify_admin
 from backend.config import get_settings, is_loopback
+from backend.llm import LLMError
+from backend.model_discovery import ModelList, ModelsUnavailable, discover
 from backend.model_settings import (
-    LIBRARY_LIMIT, SAVED_NAME, LibraryProfile, Profile, ProfileWrite, Scope, SelectionRole,
+    LIBRARY_LIMIT, SAVED_NAME, SCOPES, LibraryProfile, ModelEndpoint, ModelKey, Profile, ProfileWrite, Scope, SelectionRole,
     SelectionWrite, StoreUnavailable, edit_profiles, read_profiles, replace_profile,
 )
 from backend.models_file import (
-    PLANNER, effective_model, fields_contain_key, get_models, has_entry, host_keys, public_models, runtime_profiles,
+    PLANNER, bound_key, effective_model, fields_contain_key, get_models, has_entry, host_keys, public_models,
+    resolve_entry, runtime_profiles,
 )
+from backend.ratelimit import client_key, discover_limiter
 
 router = APIRouter(prefix="/api/v1/settings/models", tags=["settings"])
 UNKNOWN_ENTRY = {"model": ErrorBody, "description": "The entry does not exist (unknown_entry)."}
@@ -133,6 +138,43 @@ def delete_models_settings(role: Scope | None = None) -> ModelDetails:
     with edit(clear=role is None, scope_group=True) as store:
         store.profiles.pop(role, None)
     return describe(store)
+
+
+class DiscoverEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    entry: str
+
+
+class DiscoverEndpoint(ModelEndpoint):
+    api_key: ModelKey = Field(default_factory=lambda: SecretStr(""), max_length=4096)
+
+
+@router.post("/discover", dependencies=[Depends(authorize_write)], responses={
+    404: UNKNOWN_ENTRY, 422: INVALID_INPUT, **responses(429),
+    502: {"model": ModelsUnavailable, "description": "The provider's model list is unavailable."}})
+async def discover_models(request: Request, body: DiscoverEntry | DiscoverEndpoint) -> ModelList:
+    """List the models at an entry's endpoint or at the endpoint being edited."""
+    if not discover_limiter.allow(client_key(request), 10):
+        raise ApiError(429, "rate_limited")
+    if isinstance(body, DiscoverEntry):
+        try:
+            target = await resolve_entry(body.entry)
+            if target is None:
+                raise ApiError(404, "unknown_entry")
+            url = ModelEndpoint(base_url=target.base_url).base_url
+        except (LLMError, ValidationError):
+            raise ApiError(422, "invalid_args") from None
+        key = target.api_key
+    else:
+        settings, models = get_settings(), get_models()
+        store = await asyncio.to_thread(runtime_profiles, settings, models)
+        url, key = body.base_url, body.api_key.get_secret_value()
+        saved_keys = (key, *(p.key for p in store.entries()))
+        if fields_contain_key((url,), host_keys(settings, models)) or any(k and k in url for k in saved_keys):
+            raise ApiError(422, "invalid_args")
+        if not key:
+            key = bound_key(url, settings, (store.profiles.get(scope) for scope in SCOPES))
+    return await discover(url, key)
 
 
 @router.put("/library/{name}", dependencies=[Depends(authorize_write)], responses={

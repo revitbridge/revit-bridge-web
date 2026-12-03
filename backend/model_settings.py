@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from typing import Annotated, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
 
 from backend.llm import LLMError, endpoint, has_credential, is_loopback_host, public_endpoint
 from backend.private_settings import PrivateSettingsFile, StoreCorrupt, StoreUnavailable, settings_home
@@ -44,11 +44,9 @@ SavedName = Annotated[str, Field(pattern=rf"^{SAVED_NAME}$")]
 EntryName = Annotated[str, Field(pattern=rf"^{ENTRY_NAME}$")]
 
 
-class Profile(BaseModel):
+class ModelEndpoint(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
     base_url: str = Field(min_length=1, max_length=2048)
-    model: str = Field(min_length=1, max_length=200)
-    api_key: SecretStr | None = Field(default=None, max_length=4096)
 
     @field_validator("base_url")
     @classmethod
@@ -64,18 +62,25 @@ class Profile(BaseModel):
             raise ValueError("Invalid model endpoint")
         return value.rstrip("/")
 
+
+def valid_key(value: SecretStr) -> SecretStr:
+    if not all(33 <= ord(c) <= 126 for c in value.get_secret_value()):
+        raise ValueError("Invalid key")
+    return value
+
+
+ModelKey = Annotated[SecretStr, AfterValidator(valid_key)]
+
+
+class Profile(ModelEndpoint):
+    model: str = Field(min_length=1, max_length=200)
+    api_key: ModelKey | None = Field(default=None, max_length=4096)
+
     @field_validator("model")
     @classmethod
     def valid_name(cls, value):
         if not value.isprintable():
             raise ValueError("Invalid model name")
-        return value
-
-    @field_validator("api_key")
-    @classmethod
-    def valid_key(cls, value):
-        if value and not all(33 <= ord(c) <= 126 for c in value.get_secret_value()):
-            raise ValueError("Invalid key")
         return value
 
     @property
