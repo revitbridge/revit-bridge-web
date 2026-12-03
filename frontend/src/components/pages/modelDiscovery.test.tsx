@@ -16,8 +16,6 @@ let root: Root
 
 async function mount(language = 'en', library = [saved]) {
   vi.useFakeTimers()
-  // jsdom's document never has focus; the page under test is the focused tab unless a test says otherwise.
-  if (!vi.isMockFunction(document.hasFocus)) vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   localStorage.setItem('rb_language', language)
   const writes = vi.spyOn(Storage.prototype, 'setItem')
@@ -80,69 +78,44 @@ it('keeps the model and API labels in adjacent form grid cells', async () => {
   expect(gridItems[3].matches('label:has(> select)')).toBe(true)
 })
 
-it('waits for blur before sending a typed key, even across long pauses at valid URLs', async () => {
+it('never sends a typed key by itself: only Refresh does', async () => {
   const page = await mount()
   enter(page.key, key)
   enter(page.url, 'https://provider')
   await tick(2000)
-  expect(page.requests).toHaveLength(0)
   enter(page.url, base)
-  await tick(2000)
-  expect(page.requests).toHaveLength(0)
-  act(() => page.url.blur())
-  await tick(599)
-  expect(page.requests).toHaveLength(0)
-  await tick(1)
-  expect(page.requests.map(request => request.body)).toEqual([{ base_url: base, api_key: key }])
-})
-
-it('sends nothing when the address input is blurred by leaving the page', async () => {
-  const page = await mount()
-  enter(page.key, key)
-  enter(page.url, 'https://provider')
-  const hasFocus = vi.mocked(document.hasFocus).mockReturnValue(false)
   act(() => page.url.blur())
   await tick(2000)
-  expect(page.requests).toHaveLength(0)
-  // Back on the page with the input focused again: still typing.
-  hasFocus.mockReturnValue(true)
-  act(() => { page.url.focus(); window.dispatchEvent(new Event('focus')) })
-  enter(page.url, base)
-  await tick(2000)
-  expect(page.requests).toHaveLength(0)
-  // Leaving the page and coming back to another control counts as having left the address.
-  hasFocus.mockReturnValue(false)
-  act(() => page.url.blur())
-  await tick(2000)
-  expect(page.requests).toHaveLength(0)
-  hasFocus.mockReturnValue(true)
   act(() => { page.key.focus(); window.dispatchEvent(new Event('focus')) })
-  await tick(600)
+  enter(page.key, key + 'x')
+  enter(page.key, key)
+  await tick(2000)
+  expect(page.requests).toHaveLength(0)
+  expect(page.status.textContent).toBe('Use Refresh models to look up with the key you typed.')
+  await click(page.button('Refresh models'))
   expect(page.requests.map(request => request.body)).toEqual([{ base_url: base, api_key: key }])
+  await tick(2000)
+  expect(page.requests).toHaveLength(1)
 })
 
-it('debounces the key after URL blur, cancels changes, ignores stale replies and saves a freely typed name', async () => {
+it('cancels on changes, ignores stale replies and saves a freely typed name', async () => {
   const page = await mount()
   enter(page.name, 'Test')
   enter(page.url, base)
-  act(() => page.url.blur())
-  await tick()
-  expect(page.requests).toHaveLength(0)
   enter(page.key, 'test-key-first')
-  await tick(599)
-  expect(page.requests).toHaveLength(0)
-  await tick(1)
+  await click(page.button('Refresh models'))
   expect(page.status.textContent).toBe('Looking up models...')
   const first = page.requests[0]
   enter(page.key, key)
   expect(first.init.signal?.aborted).toBe(true)
-  await tick()
+  await click(page.button('Refresh models'))
   const second = page.requests[1]
   enter(page.url, base + '/other')
   expect(second.init.signal?.aborted).toBe(true)
-  expect(page.status.textContent).toBe('')
-  act(() => page.url.blur())
-  await tick()
+  expect(page.status.textContent).toBe('Use Refresh models to look up with the key you typed.')
+  await tick(2000)
+  expect(page.requests).toHaveLength(2)
+  await click(page.button('Refresh models'))
   const current = page.requests[2]
   expect(current.body).toEqual({ base_url: base + '/other', api_key: key })
   expect(current.init).toMatchObject({ redirect: 'error', cache: 'no-store' })
@@ -169,7 +142,9 @@ it('uses the saved entry until its key or address changes', async () => {
   await tick()
   expect(page.requests[0].body).toEqual({ entry: 'Studio' })
   enter(page.key, key)
-  await tick()
+  await tick(2000)
+  expect(page.requests).toHaveLength(1)
+  await click(page.button('Refresh models'))
   expect(page.requests[1].body).toEqual({ base_url: base, api_key: key })
   enter(page.url, host)
   enter(page.key, '')
@@ -187,7 +162,7 @@ it('looks up an entry on a host endpoint when the form opens without a stored en
   expect(page.requests.map(request => request.body)).toEqual([{ entry: 'Studio' }])
 })
 
-it('refreshes immediately when clicked from the URL input and cancels the blur timer', async () => {
+it('refreshes immediately when clicked from the URL input', async () => {
   const page = await mount()
   enter(page.key, key)
   enter(page.url, base)

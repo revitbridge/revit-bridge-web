@@ -83,7 +83,9 @@ export default function DiscoverModelField({ label, model, baseUrl, apiKey, entr
         {uiText('Refresh models')}
       </button>
       <div id={id + '-status'} role="status" className="section-copy small">
-        {list ? listStatus(list) : lookup && 'hint' in lookup && uiText(lookup.hint)}
+        {list ? listStatus(list) : lookup && 'hint' in lookup ? uiText(lookup.hint)
+          // A typed key is sent only by an explicit act, never while the address may be half typed.
+          : valid && !!apiKey && uiText('Use Refresh models to look up with the key you typed.')}
       </div>
     </div>
   </>

@@ -8,7 +8,7 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Added
 
-- The model library can look up available models at an endpoint using a typed or saved key. The model name field offers the newest models first and accepts a name typed by hand.
+- The model library can look up available models at an endpoint using a typed or saved key (a typed key is sent only by **Refresh models**). The model name field offers the newest models first and accepts a name typed by hand.
 - Chat shows nested harness stages, expandable card review notes, and model subtotals for role rows that used multiple models. Profiles describe their enabled roles and offer model selectors.
 - Profiles on either roles base can enable a vision-capable looker to describe visible
   captures and sketch pictures for a text-only planner. The stream and usage records
