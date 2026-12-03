@@ -4,6 +4,7 @@ import { EXTRA_ROLES } from '../config'
 const zh: Record<string, string> = {
   "Refresh models": "刷新模型列表",
   "Looking up models...": "正在查询模型...",
+  "Use Refresh models to look up with the key you typed.": "点击“刷新模型列表”，用刚输入的密钥查询。",
   "1 model available": "有 1 个可用模型",
   "{0} models available": "有 {0} 个可用模型",
   "{0} models available, list cut at 500": "有 {0} 个可用模型，仅显示前 500 个",
