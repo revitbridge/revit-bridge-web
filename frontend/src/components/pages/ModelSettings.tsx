@@ -166,7 +166,7 @@ function ModelLibrary({ entries, hostUrls }: { entries: LibraryModel[]; hostUrls
           onChange={e => setDraft({ ...draft, base_url: e.target.value })} /></label>
         <DiscoverModelField label={t.model} model={draft.model} baseUrl={draft.base_url} apiKey={draft.api_key}
           entry={saved?.base_url === url ? saved.name : undefined}
-          auto={!draft.api_key && (!!saved?.key_set || hostUrls.includes(url))}
+          auto={!draft.api_key && ((!!saved?.key_set && saved.base_url === url) || hostUrls.includes(url))}
           onChange={model => setDraft({ ...draft, model })} onSingle={fillSingle}>
           <label>{t.api}<select value={draft.api} onChange={e => setDraft({ ...draft, api: e.target.value })}>
             <option>chat</option><option>responses</option></select></label>

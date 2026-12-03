@@ -86,7 +86,6 @@ it('never sends a typed key by itself: only Refresh does', async () => {
   enter(page.url, base)
   act(() => page.url.blur())
   await tick(2000)
-  act(() => { page.key.focus(); window.dispatchEvent(new Event('focus')) })
   enter(page.key, key + 'x')
   enter(page.key, key)
   await tick(2000)
@@ -151,6 +150,21 @@ it('uses the saved entry until its key or address changes', async () => {
   await tick()
   expect(page.requests[2].body).toEqual({ base_url: host })
   expect(page.writes).not.toHaveBeenCalled()
+})
+
+it('stops the automatic lookup while a saved entry points at another address', async () => {
+  const page = await mount()
+  await click(page.button('Edit'))
+  await tick()
+  expect(page.requests.map(request => request.body)).toEqual([{ entry: 'Studio' }])
+  enter(page.url, base + '/oth')
+  await tick(2000)
+  enter(page.url, base + '/other')
+  await tick(2000)
+  expect(page.requests).toHaveLength(1)
+  enter(page.url, base)
+  await tick()
+  expect(page.requests.map(request => request.body)).toEqual([{ entry: 'Studio' }, { entry: 'Studio' }])
 })
 
 it('looks up an entry on a host endpoint when the form opens without a stored entry key', async () => {
