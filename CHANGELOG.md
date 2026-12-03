@@ -6,6 +6,8 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Added
 
 - The model library can look up available models at an endpoint using a typed or saved key (a typed key is sent only by **Refresh models**). The model name field offers the newest models first and accepts a name typed by hand.
@@ -1044,6 +1046,7 @@ First standalone release of the demo host, split out of the former
   and every `openai` / `google-genai` / `cohere` / `chromadb` dependency.
 - `/api/settings` and `/api/config`: model settings are per-request headers now.
 
-[Unreleased]: https://github.com/revitbridge/revit-bridge-web/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/revitbridge/revit-bridge-web/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/revitbridge/revit-bridge-web/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/revitbridge/revit-bridge-web/releases/tag/v0.2.0
 [0.1.0]: https://github.com/revitbridge/revit-bridge-web/releases/tag/v0.1.0
