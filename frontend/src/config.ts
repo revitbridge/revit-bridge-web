@@ -10,10 +10,16 @@ export type DeployMode = 'local' | 'cloud'
 /* The model NAME of each role (no address, no key); null where none is configured. */
 export const ROLES = ['analyst', 'planner', 'supervisor'] as const
 export type RoleName = typeof ROLES[number]
-export type RoleModels = Record<RoleName, string | null> & { optimizer?: string | null }
+export const EXTRA_ROLES = ['reviewer', 'scout', 'looker'] as const
+type ExtraRole = typeof EXTRA_ROLES[number]
+export type RoleModels = Record<RoleName, string | null> & Partial<Record<'optimizer' | ExtraRole, string | null>>
 export const SELECTOR_ROLES = ['planner', 'supervisor', 'analyst', 'optimizer'] as const
-export type SelectionRole = typeof SELECTOR_ROLES[number]
-export type ModelSelection = Record<SelectionRole, string | null>
+export type SelectionRole = typeof SELECTOR_ROLES[number] | ExtraRole
+export type ModelSelection = RoleModels & { optimizer: string | null }
+// Mirrors backend/harness/names.py INHERITS when a role has no selection or file mapping.
+export const INHERITS: Partial<Record<SelectionRole, RoleName>> = {
+  optimizer: 'planner', reviewer: 'planner', scout: 'analyst', looker: 'planner',
+}
 export type LibraryEntry = { name: string; model: string; source: 'file' | 'saved'; vision: boolean }
 
 /* How the chat runs a request (components/task/chatMode.ts): auto is the host's default. */
@@ -48,6 +54,15 @@ export interface RuntimeConfig {
 
 const NO_MODELS: ModelSelection = { analyst: null, planner: null, supervisor: null, optimizer: null }
 
+export function modelRoles(harness: RuntimeFeatures['harness']): SelectionRole[] {
+  return [...SELECTOR_ROLES, ...EXTRA_ROLES.filter(role => harness?.roles.includes(role))]
+}
+
+export function selectorRoles(harness: RuntimeFeatures['harness']): SelectionRole[] {
+  return modelRoles(harness).filter(role => Object.hasOwn(NO_MODELS, role)
+    || harness?.profiles.some(profile => profile.roles.includes(role)))
+}
+
 const DEFAULTS: RuntimeConfig = {
   apiBase: '',
   wsBase: '',
@@ -65,18 +80,19 @@ function readChatModes(raw: unknown, names: Set<string>): ChatMode[] {
 
 /* features.models as the host wrote it: a text name per role, anything else (an older host
    without the field, a value that is not text) is no name. */
-function readRoleModels(raw: unknown): ModelSelection {
+function readRoleModels(raw: unknown, roles: SelectionRole[]): ModelSelection {
   const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   const models = { ...NO_MODELS }
-  for (const role of SELECTOR_ROLES) {
+  for (const role of roles) {
+    if (!Object.hasOwn(source, role)) continue
     const name = source[role]
     models[role] = typeof name === 'string' && name ? name : null
   }
   return models
 }
 
-function readModels(raw: unknown): RoleModels {
-  const { optimizer, ...chat } = readRoleModels(raw)
+function readModels(raw: unknown, roles: SelectionRole[]): RoleModels {
+  const { optimizer, ...chat } = readRoleModels(raw, roles)
   // An older host only advertises the three chat roles.
   return raw && typeof raw === 'object' && 'optimizer' in raw ? { ...chat, optimizer } : chat
 }
@@ -85,9 +101,9 @@ const fileName = /^[A-Za-z0-9_.-]{1,16}$/ // models_file.SHOWN_ENTRY_MAX
 const savedName = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/
 const hiddenSelection = /^<(?:entry #[1-9][0-9]*|missing entry)>$/
 
-function readSelection(raw: unknown): ModelSelection {
-  const selection = readRoleModels(raw)
-  for (const role of SELECTOR_ROLES) {
+function readSelection(raw: unknown, roles: SelectionRole[]): ModelSelection {
+  const selection = readRoleModels(raw, roles)
+  for (const role of roles) {
     const name = selection[role]
     if (name && !fileName.test(name) && !savedName.test(name) && !hiddenSelection.test(name)) selection[role] = null
   }
@@ -115,13 +131,14 @@ let current: RuntimeConfig = DEFAULTS
 // A host only publishes effective names. Remember a role's default when it is visible.
 let defaults: Partial<ModelSelection> = {}
 function rememberDefaults(features: RuntimeFeatures) {
-  for (const role of SELECTOR_ROLES) {
+  for (const role of selectorRoles(features.harness)) {
     if (!features.modelSelection[role]) defaults[role] = features.models[role] ?? null
   }
 }
 
 export function defaultModel(role: SelectionRole) {
-  if (role === 'optimizer' && !current.features.modelsFile) return current.features.models.planner
+  const parent = INHERITS[role]
+  if (parent && !current.features.modelsFile) return current.features.models[parent]
   return defaults[role]
 }
 
@@ -135,7 +152,12 @@ export function subscribeConfig(listener: () => void) {
 export function updateModels(serverModel: boolean, models: ModelSelection, modelLibrary: LibraryEntry[],
   modelSelection: ModelSelection, defaultsChanged = false) {
   if (defaultsChanged) defaults = {}
-  else if (models.planner !== current.features.models.planner) delete defaults.optimizer
+  else {
+    for (const role of selectorRoles(current.features.harness)) {
+      const parent = INHERITS[role]
+      if (parent && models[parent] !== current.features.models[parent]) delete defaults[role]
+    }
+  }
   current = { ...current, features: { ...current.features, serverModel, models, modelLibrary, modelSelection } }
   rememberDefaults(current.features)
   listeners.forEach(listener => listener())
@@ -150,12 +172,19 @@ export function parseRuntimeConfig(body: string, contentType = ''): RuntimeConfi
   const data = JSON.parse(body)
   const features = { ...DEFAULTS.features, ...(data.features || {}) }
   const names = new Set<string>(CHAT_MODES)
-  if (features.harness) {
+  if (features.harness && typeof features.harness === 'object') {
     const profiles = Array.isArray(features.harness.profiles) ? features.harness.profiles : []
-    features.harness = { ...features.harness, profiles: profiles.filter((p: { name?: string; base?: string } | null) =>
-      typeof p?.name === 'string' && /^[a-z0-9_]{1,32}$/.test(p.name) && p.base && p.base !== 'auto' && names.has(p.base)) }
+    const roleList = (raw: unknown): string[] => Array.isArray(raw) ? raw.filter((r): r is string => typeof r === 'string') : []
+    features.harness = { roles: roleList(features.harness.roles), profiles: profiles.flatMap(
+      (p: { name?: string; base?: string; roles?: unknown } | null) =>
+        typeof p?.name === 'string' && /^[a-z0-9_]{1,32}$/.test(p.name) && !names.has(p.name)
+        && p.base && p.base !== 'auto' && names.has(p.base)
+          ? [{ name: p.name, base: p.base, roles: roleList(p.roles) }] : []) }
     for (const profile of features.harness.profiles) names.add(profile.name)
+  } else {
+    delete features.harness
   }
+  const roles = modelRoles(features.harness)
   return {
     apiBase: String(data.apiBase || '').replace(/\/+$/, ''),
     wsBase: String(data.wsBase || '').replace(/\/+$/, ''),
@@ -163,8 +192,8 @@ export function parseRuntimeConfig(body: string, contentType = ''): RuntimeConfi
       ...features, mode: features.mode === 'local' ? 'local' : 'cloud',
       serverModel: features.serverModel === true,
       authoring: features.authoring === true,
-      models: readModels(data.features?.models), modelsFile: features.modelsFile === true,
-      modelLibrary: readLibrary(features.modelLibrary), modelSelection: readSelection(features.modelSelection),
+      models: readModels(data.features?.models, roles), modelsFile: features.modelsFile === true,
+      modelLibrary: readLibrary(features.modelLibrary), modelSelection: readSelection(features.modelSelection, roles),
       roles: features.roles === true,
       runModes: Array.isArray(features.runModes) && features.runModes.includes('auto') ? ['confirm', 'auto'] : ['confirm'],
       chatModes: readChatModes(features.chatModes, names),
@@ -189,10 +218,11 @@ export async function loadRuntimeConfig(): Promise<RuntimeConfig> {
           cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
         })
         if (live.ok) {
-          const { serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection } = parseRuntimeConfig(
+          const { serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection, harness, chatModes, chatModeDefault } = parseRuntimeConfig(
             await live.text(), live.headers.get('content-type') || '',
           ).features
-          current = { ...current, features: { ...current.features, serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection } }
+          const modes = harness || current.features.harness ? { harness, chatModes, chatModeDefault } : {}
+          current = { ...current, features: { ...current.features, serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection, ...modes } }
         }
       }
     } else {

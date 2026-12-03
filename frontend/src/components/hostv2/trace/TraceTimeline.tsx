@@ -1,6 +1,7 @@
-import { uiText } from '../../../utils/strings'
+import { EXTRA_ROLES } from '../../../config'
+import { roleLabel, uiText } from '../../../utils/strings'
 import type { StageEvent, ToolEvent, TraceEvent } from '../../../types/hostv2'
-import { groupTraceEvents, truncatedArgs } from './events'
+import { groupTraceEvents, truncatedArgs, type TraceGroup } from './events'
 import './trace.css'
 
 const STAGE_STATE: Record<StageEvent['status'], string> = {
@@ -48,25 +49,29 @@ function ToolRow({ tool }: { tool: ToolEvent }) {
   )
 }
 
+function StageGroup({ group, level = 3 }: { group: TraceGroup; level?: number }) {
+  const stage = group.stage
+  const Heading = `h${Math.min(level, 6)}` as 'h3' | 'h4' | 'h5' | 'h6'
+  return <div className="hostv2-trace-group">
+    {stage && <Heading className="hostv2-trace-stage" aria-level={level > 6 ? level : undefined}>
+      <span data-role={EXTRA_ROLES.find(role => role === stage.role)}>{roleLabel(stage.role)}</span>
+      <span className="hostv2-trace-model">{stage.model}</span>
+      <span className={`hostv2-trace-stage-state is-${stage.status}`}>{uiText(STAGE_STATE[stage.status])}</span>
+    </Heading>}
+    {group.items.length > 0 && <ol className="hostv2-trace-tools">
+      {group.items.map((item, i) => item.type === 'tool'
+        ? <ToolRow key={'tool-' + item.id} tool={item} />
+        : <li className="hostv2-nested-stage" key={i}><StageGroup group={item} level={level + 1} /></li>)}
+    </ol>}
+  </div>
+}
+
 export function TraceTimeline({ events }: { events: TraceEvent[] }) {
-  const groups = groupTraceEvents(events)
+  const groups = groupTraceEvents(events).filter(group => !group.nested)
   if (groups.length === 0) return null
   return (
     <section className="hostv2-trace" aria-label={uiText("Tool activity")}>
-      {groups.map((group, index) => (
-        <div className="hostv2-trace-group" key={index}>
-          {group.stage && (
-            <h3 className="hostv2-trace-stage">
-              <span>{uiText(group.stage.role)}</span>
-              <span className="hostv2-trace-model">{group.stage.model}</span>
-              <span className={`hostv2-trace-stage-state is-${group.stage.status}`}>{uiText(STAGE_STATE[group.stage.status])}</span>
-            </h3>
-          )}
-          {group.tools.length > 0 && <ol className="hostv2-trace-tools">
-            {group.tools.map(tool => <ToolRow key={tool.id} tool={tool} />)}
-          </ol>}
-        </div>
-      ))}
+      {groups.map((group, index) => <StageGroup key={index} group={group} />)}
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { EXTRA_ROLES } from '../../../config'
 import type { Role, StageEvent, ToolEvent, TraceEvent, UsageEvent } from '../../../types/hostv2'
 
 /** The latest event wins; a tool keeps its first position in the timeline. */
@@ -9,6 +10,21 @@ export function mergeToolEvents(events: readonly TraceEvent[]): ToolEvent[] {
   return [...tools.values()]
 }
 
+/** In opening order, so closing the inner stage exposes its enclosing stage again. */
+export function openStages(events: readonly TraceEvent[]): StageEvent[] {
+  const open = new Map<Role, StageEvent>()
+  for (const event of events) {
+    if (event.type !== 'stage') continue
+    open.delete(event.role)
+    if (event.status === 'start') open.set(event.role, event)
+  }
+  return [...open.values()]
+}
+
+export function replyRole(events: readonly TraceEvent[] = []): Role {
+  return openStages(events).at(-1)?.role ?? events.findLast(e => e.type === 'stage')?.role ?? 'planner'
+}
+
 /** The events of a turn whose stream has ended, with what was still open closed as
     interrupted: one 'interrupted' event per tool whose latest event is 'running', and one
     per stage started and never ended. The same array when nothing was open. */
@@ -17,13 +33,9 @@ export function interruptOpen(events: readonly TraceEvent[]): TraceEvent[] {
   for (const tool of mergeToolEvents(events)) {
     if (tool.status === 'running') extra.push({ ...tool, status: 'interrupted' })
   }
-  const open = new Map<Role, StageEvent>()
-  for (const event of events) {
-    if (event.type !== 'stage') continue
-    if (event.status === 'start') open.set(event.role, event)
-    else open.delete(event.role)
+  for (const stage of openStages(events).reverse()) {
+    extra.push({ ...stage, status: 'interrupted' })
   }
-  for (const stage of open.values()) extra.push({ ...stage, status: 'interrupted' })
   return extra.length > 0 ? [...events, ...extra] : events as TraceEvent[]
 }
 
@@ -39,8 +51,20 @@ export function truncatedArgs(args: Record<string, unknown>): TruncatedArgs | nu
 }
 
 export interface TraceGroup {
+  type: 'group'
   stage?: StageEvent
-  tools: ToolEvent[]
+  nested: boolean
+  items: (TraceGroup | ToolEvent)[]
+  readonly tools: ToolEvent[]
+}
+
+function traceGroup(stage?: StageEvent, parent?: TraceGroup): TraceGroup {
+  const group: TraceGroup = {
+    type: 'group', stage, nested: !!parent, items: [],
+    get tools() { return this.items.filter(item => item.type === 'tool') },
+  }
+  parent?.items.push(group)
+  return group
 }
 
 /** A completion belongs to the stage in which its tool started. A tool goes to the open
@@ -60,7 +84,10 @@ export function groupTraceEvents(events: readonly TraceEvent[]): TraceGroup[] {
         current.stage = { ...event }
         active.delete(event.role)
       } else {
-        const group: TraceGroup = { stage: { ...event }, tools: [] }
+        const parent = [...active.values()].at(-1)
+        // Overlapping built-in stages have always been sibling groups.
+        const nested = EXTRA_ROLES.some(role => role === event.role || role === parent?.stage?.role)
+        const group = traceGroup(event, nested ? parent : undefined)
         groups.push(group)
         if (event.status === 'start') {
           active.delete(event.role)          // re-insert: the Map's order is the opening order
@@ -72,12 +99,12 @@ export function groupTraceEvents(events: readonly TraceEvent[]): TraceGroup[] {
       let group = active.get(event.role) ?? [...active.values()].at(-1)
       if (!group) {
         if (!ungrouped) {
-          ungrouped = { tools: [] }
+          ungrouped = traceGroup()
           groups.push(ungrouped)
         }
         group = ungrouped
       }
-      group.tools.push(tools.get(event.id)!)
+      group.items.push(tools.get(event.id)!)
       seen.add(event.id)
     }
   }

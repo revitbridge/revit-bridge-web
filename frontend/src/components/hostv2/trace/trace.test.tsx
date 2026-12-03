@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { TraceEvent, ToolEvent, UsageEvent } from '../../../types/hostv2'
 import { groupTraceEvents, interruptOpen, mergeToolEvents, sumUsage, truncatedArgs } from './events'
 import TokenPanel from './TokenPanel'
@@ -139,6 +139,58 @@ describe('sumUsage', () => {
 })
 
 describe('TraceTimeline', () => {
+  it.each([
+    ['en', ['analyst', 'Scout', 'Looker', 'planner', 'Reviewer', 'supervisor']],
+    ['zh', ['分析员', '侦察员', '看图员', '规划员', '审稿员', '监督员']],
+  ] as const)('keeps six token roles in fixed order and the scout tool in its stage in %s', (lang, labels) => {
+    vi.stubGlobal('navigator', { languages: [lang] })
+    try {
+      const events: TraceEvent[] = []
+      for (const role of ['supervisor', 'reviewer', 'planner', 'scout', 'looker', 'analyst'] as const) {
+        const model = 'model-' + role
+        events.push({ type: 'stage', role, model, status: 'start' }, usage({ role, model }))
+        if (role === 'scout') events.push(tool({ role }), tool({ role, status: 'ok' }))
+        events.push({ type: 'stage', role, model, status: 'end' })
+      }
+      const calls = events.filter(e => e.type === 'usage')
+      const timeline = renderToStaticMarkup(<TraceTimeline events={events} />)
+      const tokens = renderToStaticMarkup(<TokenPanel turn={calls} session={calls} />)
+      for (const event of calls) {
+        expect(timeline).toContain(event.model)
+        expect(tokens).not.toContain(event.model)
+      }
+      const rowLabels = [...tokens.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map(match => match[1])
+      const expected = [...labels, lang === 'zh' ? '合计' : 'Total']
+      expect(rowLabels).toEqual([...expected, ...expected])
+      expect(tokens).not.toContain('>Model<')
+      expect(timeline.indexOf('>query<')).toBeGreaterThan(timeline.indexOf('>model-scout<'))
+      expect(timeline.indexOf('>query<')).toBeLessThan(timeline.indexOf('>model-looker<'))
+      expect(tokens).toContain('>600</td>')
+      expect(tokens).toContain('>120</td>')
+      expect(tokens).toContain('>6</td>')
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('nests the reviewer heading and resumes the planner tool list after review', () => {
+    const planner = { type: 'stage', role: 'planner', model: 'plan' } as const
+    const reviewer = { type: 'stage', role: 'reviewer', model: 'check' } as const
+    const events: TraceEvent[] = [
+      { ...planner, status: 'start' }, tool({ id: 'early', name: 'reconcile' }),
+      { ...reviewer, status: 'start' }, usage({ role: 'reviewer', model: 'check' }),
+      usage({ role: 'reviewer', model: 'repair', round: 2 }),
+      { ...reviewer, status: 'end' }, tool({ id: 'late', name: 'propose_spec' }),
+      usage({ model: 'plan-retry', round: 3 }), { ...planner, status: 'end' },
+    ]
+    const [outer, inner] = groupTraceEvents(events)
+    expect(outer.stage?.model).toBe('plan')
+    expect(inner.stage?.model).toBe('check')
+    expect(outer.items.map(e => e.type)).toEqual(['tool', 'group', 'tool'])
+    expect(inner.items).toEqual([])
+    const timeline = renderToStaticMarkup(<TraceTimeline events={events} />)
+    expect(timeline).toMatch(/<h3 class="hostv2-trace-stage"><span>planner<.*reconcile.*<h4 class="hostv2-trace-stage"><span data-role="reviewer">Reviewer<.*<\/h4>.*propose_spec/s)
+    expect(timeline).not.toMatch(/elapsed|Call \d|repair|plan-retry/)
+  })
+
   it('renders nothing for no events or only usage events', () => {
     expect(renderToStaticMarkup(<TraceTimeline events={[]} />)).toBe('')
     expect(renderToStaticMarkup(<TraceTimeline events={[usage()]} />)).toBe('')
@@ -210,6 +262,20 @@ describe('TraceTimeline', () => {
 })
 
 describe('TokenPanel', () => {
+  it('splits only the role with multiple models in that column, in first-use order', () => {
+    const normal = usage({ model: 'normal' })
+    const escalated = usage({ model: 'big-model', input: 300 })
+    const review = usage({ role: 'reviewer', model: 'check' })
+    const html = renderToStaticMarkup(<TokenPanel turn={[escalated, review]}
+      session={[normal, escalated, review, normal]} />)
+    const [turn, session] = html.split('aria-label="This session"')
+    expect(turn).not.toContain('<small>')
+    expect(session.match(/<small>/g)).toHaveLength(2)
+    expect(session).toMatch(/planner<small> - normal<\/small><\/th><td data-label="Input">200<.*planner<small> - big-model<\/small><\/th><td data-label="Input">300<.*Reviewer<\/th>.*Total<\/th><td data-label="Input">600</s)
+    expect(html).not.toContain('>Model<')
+    expect(html).not.toContain('>check<')
+  })
+
   it('provides a collapsed summary and two native-disclosure columns with unknown totals', () => {
     const html = renderToStaticMarkup(<TokenPanel turn={[usage({ input: null })]} session={[usage(), usage({ input: null })]} />)
     expect(html).toMatch(/^<details class="hostv2-tokens"><summary>/)

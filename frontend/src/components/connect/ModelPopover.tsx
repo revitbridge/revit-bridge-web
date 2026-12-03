@@ -1,12 +1,10 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { apiFetch } from '../../api/client'
-import { defaultModel, getConfig, SELECTOR_ROLES, subscribeConfig, type SelectionRole } from '../../config'
+import { defaultModel, getConfig, INHERITS, selectorRoles, subscribeConfig, type SelectionRole } from '../../config'
 import { useSessionStore } from '../../store'
-import { uiText } from '../../utils/strings'
+import { roleLabel, uiText } from '../../utils/strings'
 import Icon from '../shared/Icon'
 import { applyModelDetails, endpoint, type ModelDetails } from './modelLibrary'
-
-const roleLabels = { planner: 'Planner', supervisor: 'Supervisor', analyst: 'Analyst', optimizer: 'Optimizer' }
 
 export function ModelSelectors() {
   const { features } = useSyncExternalStore(subscribeConfig, getConfig, getConfig)
@@ -30,12 +28,13 @@ export function ModelSelectors() {
 
   return <div className="model-selectors">
     {modelLibrary.length === 0 && <p>{uiText('The model library is empty.')}</p>}
-    {SELECTOR_ROLES.map(role => {
+    {selectorRoles(features.harness).map(role => {
       const selected = (pending?.role === role ? pending.entry : modelSelection[role]) || ''
       const entry = modelLibrary.find(item => item.name === selected)
       const fallback = defaultModel(role)
+      const inherited = role !== 'optimizer' && INHERITS[role]
       return <div key={role}>
-        <label><span>{uiText(roleLabels[role])}</span>
+        <label><span>{roleLabel(role, true)}</span>
           <select value={selected} disabled={locked || !!pending || (!modelLibrary.length && !selected)}
             onChange={e => void change(role, e.target.value)}>
             <option value="">{fallback === undefined ? uiText('Default')
@@ -44,6 +43,10 @@ export function ModelSelectors() {
             {modelLibrary.map(item => <option value={item.name} key={item.name}>{item.name} - {item.model}</option>)}
           </select>
         </label>
+        {inherited && !selected && <p className="section-copy small">{inherited === 'analyst'
+          ? uiText("Uses the analyst's model unless the host maps this role.")
+          : uiText("Uses the planner's model unless the host maps this role.")}</p>}
+        {role === 'looker' && <p className="section-copy small">{uiText("Runs only when its model can read images and the planner's cannot.")}</p>}
         {role === 'planner' && entry && !entry.vision &&
           <p className="section-copy small">{uiText('This model cannot see sketches or captures.')}</p>}
       </div>

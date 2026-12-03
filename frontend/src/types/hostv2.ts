@@ -1,4 +1,6 @@
-export type Role = 'analyst' | 'planner' | 'supervisor'
+import type { EXTRA_ROLES, RoleName } from '../config'
+
+export type Role = RoleName | typeof EXTRA_ROLES[number]
 
 /* 'interrupted' never comes from the server: the page sets it on a stage or tool that was
    still open when its turn's stream ended (aborted, broken off). */

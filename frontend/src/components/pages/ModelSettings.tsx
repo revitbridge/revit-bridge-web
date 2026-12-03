@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { apiFetch, BridgeApiError } from '../../api/client'
-import { getConfig, ROLES, SELECTOR_ROLES } from '../../config'
+import { getConfig, ROLES, selectorRoles } from '../../config'
+import { roleLabel } from '../../utils/strings'
 import { canUseBrowserModel, useSessionStore } from '../../store'
 import { browserLanguage } from '../../utils/language'
 import { ModelSelectors } from '../connect/ModelPopover'
@@ -193,10 +194,13 @@ function ServerModels({ token }: { token: string }) {
   if (!details) return <p className={error ? "notice" : "skeleton status-line"} role="status">{error || t.loading}</p>
   return <>
     <h3>{t.effective}</h3>
-    <ul className="model-profiles">{SELECTOR_ROLES.filter(r => details.models[r]).map(r => <li key={r}><strong>{t[r]}</strong>
-      <span>{details.models[r].model || '—'} · {details.models[r].base_url || '—'}</span>
-      <small className="badge">{details.models[r].key_set
-        ? t.present + (details.models[r].key_tail ? ' ••••' + details.models[r].key_tail : '') : t.missing}</small></li>)}</ul>
+    <ul className="model-profiles">{selectorRoles(getConfig().features.harness).map(role => {
+      const model = details.models[role]
+      return model && <li key={role}><strong>{roleLabel(role, true)}</strong>
+        <span>{model.model || '—'} · {model.base_url || '—'}</span>
+        <small className="badge">{model.key_set
+          ? t.present + (model.key_tail ? ' ••••' + model.key_tail : '') : t.missing}</small></li>
+    })}</ul>
     {details.library && <ModelLibrary entries={details.library} />}
     <details className="model-advanced"><summary>{t.advanced}</summary>
     <p>{details.configured ? t.env : t.noModel}</p>

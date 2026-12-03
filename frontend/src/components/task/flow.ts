@@ -11,10 +11,10 @@ import { uiText } from '../../utils/strings'
 import { createStore } from 'zustand/vanilla'
 import type {
   SelectionReference, AssistantSelection, ChatMessage, ConfirmResponse, DesignerAnswers, ExecutionResult, HostEvent, HostRequest, Interpretation, Question, ReconcileResult,
-  PlanStatus, SpecError, TaskPlan, TaskSpec,
+  PlanStatus, Review, SpecError, TaskPlan, TaskSpec,
 } from '../../types/api'
 import type { Mention, TraceEvent, UsageEvent } from '../../types/hostv2'
-import { interruptOpen } from '../hostv2/trace/events'
+import { interruptOpen, replyRole } from '../hostv2/trace/events'
 import { mentionRefs, pendingMentions, withReport } from './mentions'
 import { sketchRequest } from './sketch'
 import type { SketchDraft } from '../../types/api'
@@ -51,6 +51,7 @@ export interface Transcript {
 
 /* The model's latest propose_spec, and the designer's copy of it (draft) with the interpretations ticked. */
 export interface Proposal {
+  review?: Pick<Review, 'verdict' | 'note'>
   run?: 'auto' | 'confirm'
   runReason?: string
   assistantSelection?: AssistantSelection
@@ -229,7 +230,7 @@ export function createTaskFlow(deps: FlowDeps) {
 
   /* One stream into one transcript; a spec event is handed to onSpec. The stage, tool and
      usage events stay with the assistant message of their turn (its trace), in order. */
-  async function consume(side: Side, request: HostRequest, onSpec?: (e: SpecEvent) => void,
+  async function consume(side: Side, request: HostRequest, onSpec?: (e: SpecEvent, review?: Proposal['review']) => void,
     onAccepted?: () => void) {
     // An accepted execution report retires the previous question even if the supervisor ends the task.
     const previousForm = request.execution && getState()[side].messages.findLast(m => m.form && !m.answered)?.form
@@ -239,12 +240,12 @@ export function createTaskFlow(deps: FlowDeps) {
     }
     patch(side, t => ({ ...t, streaming: true, messages: [...t.messages, { role: 'assistant', content: '' }] }))
     let reply = ''
-    let sawSpec = false
+    let cardCount = 0
+    let pendingReview: Proposal['review']
     let sawForm = false
     let sawImage = false
     let sawPlan = false
     let startNextReply = false
-    let supervisor = false
     let receipt = request.execution
     const update = (fn: (m: ChatMessage) => ChatMessage) => patch(side, t => {
       const messages = t.messages.slice()
@@ -276,15 +277,28 @@ export function createTaskFlow(deps: FlowDeps) {
           || (evt.type === 'spec' && getState()[side].messages.findLast(m => m.plan)?.plan?.workflow))) {
             push(side, { role: 'assistant', content: '', continuesTurn: true })
             reply = ''
-            sawSpec = sawForm = sawPlan = sawImage = startNextReply = false
-            supervisor = false
+            cardCount = 0
+            sawForm = sawPlan = sawImage = startNextReply = false
         }
         if (isTraceEvent(evt)) {
-          if (evt.type === 'stage') supervisor = evt.role === 'supervisor'
           update(m => ({ ...m, trace: [...(m.trace ?? []), evt] }))
           continue
         }
-        if (evt.type === 'spec') { sawSpec = true; onSpec?.(evt); continue }
+        if (evt.type === 'review') {
+          if (evt.verdict === 'revise' && evt.sent_back) {
+            pendingReview = undefined
+            update(m => ({ ...m, reviewReturn: { note: evt.note, textOffset: reply.length, cardsBefore: cardCount } }))
+          } else {
+            pendingReview = { verdict: evt.verdict, note: evt.note }
+          }
+          continue
+        }
+        if (evt.type === 'spec') {
+          cardCount++
+          onSpec?.(evt, pendingReview)
+          pendingReview = undefined
+          continue
+        }
         if (evt.type === 'view_image') {
           sawImage = true
           update(m => ({ ...m, images: [...(m.images ?? []), evt] }))
@@ -313,6 +327,7 @@ export function createTaskFlow(deps: FlowDeps) {
             const form = evt.type === 'questions' ? { ask_id: evt.ask_id, questions: evt.questions, workflow_preview: evt.workflow_preview }
               : { ask_id: evt.ask_id, questions: [], selection: evt.selection }
             const last = messages.length - 1
+            const supervisor = replyRole(messages[last].trace) === 'supervisor'
             if (messages[last].form) messages.push({ role: 'assistant', content: '', form, supervisorForm: supervisor })
             else messages[last] = { ...messages[last], form, supervisorForm: supervisor }
             return { ...t, messages }
@@ -349,7 +364,10 @@ export function createTaskFlow(deps: FlowDeps) {
     if (side === 'bridge' && getState().proposal?.run === 'auto' && !getState().execution) {
       setState(s => s.proposal ? { proposal: { ...s.proposal, awaitingReceipt: true } } : {})
     }
-    if (!reply && !sawForm && !sawPlan && !sawImage) show(uiText(sawSpec ? SPEC_ONLY_REPLY : NO_RESPONSE))
+    if (!reply && !sawForm && !sawPlan && !sawImage) {
+      if (cardCount) show(uiText(SPEC_ONLY_REPLY))
+      else if (!getState()[side].messages.at(-1)?.reviewReturn) show(uiText(NO_RESPONSE))
+    }
     // However the stream ended (done, error, abort, broken off): a tool or stage still open
     // will never be closed by the server now - mark it interrupted.
     patch(side, t => {
@@ -360,7 +378,7 @@ export function createTaskFlow(deps: FlowDeps) {
     })
   }
 
-  const onSpec = (evt: SpecEvent) => setState(s => {
+  const onSpec = (evt: SpecEvent, review?: Proposal['review']) => setState(s => {
     const plan = s.bridge.messages.findLast(m => m.plan)?.plan
     const step = plan?.steps.find(item => item.status === 'proposed')
     return {
@@ -368,6 +386,7 @@ export function createTaskFlow(deps: FlowDeps) {
       archived: s.proposal ? [...s.archived, { message: s.cardMessage, proposal: s.proposal,
         execution: s.execution, confirmation: s.confirmation }] : s.archived,
       proposal: {
+        ...(review && { review }),
         ...(plan && step ? { planStep: { planId: plan.plan_id, stepId: step.id, status: step.status } } : {}),
         run: evt.run, runReason: evt.run_reason, assistantSelection: evt.assistant_selection, selectionReference: evt.selection_reference,
         spec: evt.spec,

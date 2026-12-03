@@ -1,13 +1,14 @@
 /* The spec card and the execution view, rendered from the events' shapes (no browser needed). */
 
 import { renderToStaticMarkup } from 'react-dom/server'
+import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExecutionResult, HostEvent, Question, TaskSpec } from '../../types/api'
 import type { TraceEvent } from '../../types/hostv2'
 import ChatPanel from './ChatPanel'
 import { ExecutionView } from './ExecutionPanel'
 import type { Proposal } from './flow'
-import { createTaskFlow } from './flow'
+import { canConfirm, createTaskFlow } from './flow'
 import { parseSseFrame } from '../../api/chat'
 import { expiresIn, questionBadge, tokenPrefix } from './format'
 import SpecCard from './SpecCard'
@@ -37,6 +38,104 @@ function render(p: Proposal, canConfirm: boolean) {
     <SpecCard proposal={p} canConfirm={canConfirm} confirming={false} confirmErrors={[]} onToggleInterpretation={noop} onConfirm={noop} />,
   )
 }
+
+describe('card reviews in the reply', () => {
+  const ready = { conflicts: [], questions: [], interpretations_required: [], ready: true }
+  const card: HostEvent = { type: 'spec', spec, errors: [], card: 'Ready', reconcile: ready }
+  const api = { confirm: vi.fn(), runTool: vi.fn(), reconcile: vi.fn() }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['en', 'Reviewer: ', "Reviewer&#x27;s reservation: "],
+    ['zh', '审稿员：', '审稿员的保留意见：'],
+  ])('attaches each note only to its released card, including archived cards, in %s', async (lang, pass, revise) => {
+    vi.stubGlobal('navigator', { languages: [lang] })
+    const note = '[height](https://example.org) <b>check</b>'
+    const events = async function* (): AsyncGenerator<HostEvent> {
+      yield { type: 'review', verdict: 'pass', note: 'OK' }
+      yield card
+      yield { type: 'review', verdict: 'revise', note, sent_back: false }
+      yield card
+    }
+    const flow = createTaskFlow({ events, api })
+    await flow.send('check the cards')
+    const state = flow.store.getState()
+    const first = render(state.archived[0].proposal, false)
+    expect(first).toContain('class="card-review is-pass"')
+    expect(first).toContain(pass + 'OK')
+    const second = render(state.proposal!, canConfirm(state))
+    expect(second).toContain('class="card-review is-revise"')
+    expect(second).toContain(revise + '[height](https://example.org) &lt;b&gt;check&lt;/b&gt;')
+    expect(second).not.toContain('<a ')
+    expect(second).not.toContain(pass + 'OK')
+    expect(second).toMatch(/<button class="btn-primary">/)
+  })
+
+  it('places a send-back between the surrounding text and keeps the next card independent', async () => {
+    const events = async function* (): AsyncGenerator<HostEvent> {
+      yield { type: 'token', text: 'First attempt.' }
+      yield { type: 'review', verdict: 'revise', sent_back: true, note: '[fix](url)' }
+      const returned = flow.store.getState()
+      expect(returned.proposal).toBeNull()
+      expect(returned.archived).toEqual([])
+      yield { type: 'token', text: 'Another attempt.' }
+      yield card
+    }
+    const flow = createTaskFlow({ events, api })
+    await flow.send('check')
+    const state = flow.store.getState()
+    expect(state.proposal?.review).toBeUndefined()
+    expect(canConfirm(state)).toBe(true)
+    const html = renderToStaticMarkup(<ChatPanel title="Chat" transcript={state.bridge}
+      renderCards={i => i === state.cardMessage ? [<span key="card">Released card</span>] : []} />)
+    expect(html).toMatch(/First attempt\..*The reviewer sent the card back to the planner: \[fix\]\(url\).*Another attempt\..*Released card/s)
+    expect(html).not.toContain('href="url"')
+  })
+
+  it.each(['pass', 'revise', 'returned'] as const)('opens the full plain text of a long %s note', async kind => {
+    const firstLine = 'Check the upper level and the wall height. '.repeat(5)
+    const note = firstLine + '\nKeep <b>this</b> as text.'
+    const events = async function* (): AsyncGenerator<HostEvent> {
+      yield { type: 'review', verdict: kind === 'pass' ? 'pass' : 'revise', sent_back: kind === 'returned', note }
+      yield card
+    }
+    const flow = createTaskFlow({ events, api })
+    await flow.send('check')
+    const state = flow.store.getState()
+    const html = kind === 'returned' ? renderToStaticMarkup(<ChatPanel title="Chat" transcript={state.bridge} />)
+      : render(state.proposal!, canConfirm(state))
+    const notice = JSDOM.fragment(html).querySelector(`.card-review.is-${kind}`)!
+    const details = notice.querySelector('details')!
+    const summary = details.querySelector('summary')!
+    const prefix = { pass: 'Reviewer: ', revise: "Reviewer's reservation: ", returned: 'The reviewer sent the card back to the planner: ' }[kind]
+    const teaser = Array.from(note).slice(0, 120).join('') + '...'
+    // The live region holds only the teaser and sits beside the disclosure, never around it.
+    const status = notice.querySelector('[role=status]')
+    expect(notice.getAttribute('role')).toBeNull()
+    expect(status?.textContent ?? null).toBe(kind === 'returned' ? prefix + teaser : null)
+    expect(status?.contains(details) ?? false).toBe(false)
+    expect(summary.textContent).toBe(prefix + teaser)
+    expect(summary.hasAttribute('title')).toBe(false)
+    expect(details.open).toBe(false)
+    summary.click()
+    expect(details.open).toBe(true)
+    expect(details.querySelector('p')?.textContent).toBe(note)
+    expect(details.querySelector('b')).toBeNull()
+  })
+
+  it('shows a standalone send-back when no later card arrives', async () => {
+    vi.stubGlobal('navigator', { languages: ['zh'] })
+    const events = async function* (): AsyncGenerator<HostEvent> {
+      yield { type: 'review', verdict: 'revise', sent_back: true, note: '请核对标高' }
+    }
+    const flow = createTaskFlow({ events, api })
+    await flow.send('检查')
+    const state = flow.store.getState()
+    expect(state.proposal).toBeNull()
+    expect(state.bridge.messages.at(-1)?.content).toBe('')
+    expect(renderToStaticMarkup(<ChatPanel title="Chat" transcript={state.bridge} />)).toContain('审稿员已将任务卡退回给规划员：请核对标高')
+  })
+})
 
 describe('SpecCard', () => {
   beforeEach(() => vi.stubGlobal('navigator', { languages: ['zh-CN'] }))

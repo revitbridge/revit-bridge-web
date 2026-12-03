@@ -8,6 +8,7 @@
    error) and stays as it was. */
 
 import { apiStream } from './client'
+import { EXTRA_ROLES, ROLES } from '../config'
 import { serverReasons } from '../utils/errors'
 import { MAX_PICKS } from '../types/hostv2'
 import { uiText } from '../utils/strings'
@@ -17,10 +18,10 @@ import type {
 } from '../types/api'
 import type { Role, ToolEvent } from '../types/hostv2'
 
-const ROLES: readonly string[] = ['analyst', 'planner', 'supervisor']
+const TRACE_ROLES: readonly string[] = [...ROLES, ...EXTRA_ROLES]
 const TOOL_STATES: readonly string[] = ['running', 'ok', 'error']
 
-const isRole = (value: unknown): value is Role => typeof value === 'string' && ROLES.includes(value)
+const isRole = (value: unknown): value is Role => typeof value === 'string' && TRACE_ROLES.includes(value)
 
 /* A count as the server sent it (tokens, ms, characters): an integer from 0 to 2**53, the
    server's own limit. Anything else (null, absent, text, a fraction, larger) is unknown -
@@ -86,6 +87,13 @@ export function parseSseFrame(frame: string): HostEvent | null {
   let parsed: unknown
   try { parsed = JSON.parse(data) } catch { parsed = undefined }
   if (event === 'error') return { type: 'error', detail: errorDetail(parsed, data) }
+  if (event === 'review') {
+    if (!isRecord(parsed)) return null
+    const { verdict, note, sent_back } = parsed
+    if ((verdict !== 'pass' && verdict !== 'revise') || typeof note !== 'string'
+      || (sent_back !== undefined && typeof sent_back !== 'boolean')) return null
+    return { type: 'review', verdict, note, ...(sent_back === undefined ? {} : { sent_back }) }
+  }
   if (event === 'spec') {
     if (!isRecord(parsed) || !isRecord(parsed.spec)) return null
     const spec: Extract<HostEvent, { type: 'spec' }> = {

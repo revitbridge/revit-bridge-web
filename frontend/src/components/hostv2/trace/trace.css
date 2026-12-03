@@ -30,7 +30,12 @@
   background: var(--panel);
 }
 
-.hostv2-trace-tool + .hostv2-trace-tool { margin-top: var(--s1); }
+.hostv2-trace-tools > li + li { margin-top: var(--s1); }
+.hostv2-nested-stage { border-inline-start: 2px solid var(--line); padding-inline-start: var(--s3); }
+[data-role="reviewer"] { --role-color: var(--warning); }
+[data-role="scout"] { --role-color: var(--success); }
+[data-role="looker"] { --role-color: var(--accent); }
+.hostv2-trace-stage [data-role], .message-role [data-role] { color: var(--role-color); }
 .hostv2-trace-tool.is-error { border-color: var(--danger); }
 
 .hostv2-trace-summary {
@@ -123,6 +128,8 @@
 .hostv2-token-table th,
 .hostv2-token-table td { padding: var(--s1) var(--s1); text-align: left; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 .hostv2-token-table th { color: var(--mid); font-weight: 500; }
+.hostv2-token-table tr[data-role] th[scope="row"] { color: var(--role-color); }
+.hostv2-token-table th small { color: var(--mid); font-weight: 400; }
 .hostv2-token-table tbody tr:last-child { font-weight: 600; }
 
 .hostv2-trace-sr-only {

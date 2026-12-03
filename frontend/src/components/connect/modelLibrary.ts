@@ -1,4 +1,4 @@
-import { readLibrary, SELECTOR_ROLES, updateModels, type LibraryEntry, type RoleName, type SelectionRole } from '../../config'
+import { getConfig, modelRoles, readLibrary, updateModels, type LibraryEntry, type ModelSelection, type RoleName, type SelectionRole } from '../../config'
 import { cleanBrowserKey } from '../../store'
 
 export const endpoint = '/api/v1/settings/models'
@@ -8,9 +8,9 @@ export type LibraryModel = LibraryEntry & Summary & { shadowed: boolean; selecta
 export type ModelDetails = {
   configured: boolean
   saved: Partial<Record<Scope, Summary>>
-  models: Record<SelectionRole, Summary>
+  models: Partial<Record<SelectionRole, Summary>>
   library?: LibraryModel[]
-  selection?: Record<SelectionRole, { entry: string | null; selected_missing: boolean }>
+  selection?: Partial<Record<SelectionRole, { entry: string | null; selected_missing: boolean }>>
 }
 
 const listeners = new Set<(details: ModelDetails) => void>()
@@ -22,11 +22,11 @@ export function subscribeModelDetails(listener: (details: ModelDetails) => void)
 export function applyModelDetails(details: ModelDetails, defaultsChanged = false) {
   const library = details.library ?? []
   const entries = readLibrary(library.filter(entry => !entry.shadowed && entry.selectable !== false))
-  const models: Record<SelectionRole, string | null> = { planner: null, analyst: null, supervisor: null, optimizer: null }
+  const models: ModelSelection = { planner: null, analyst: null, supervisor: null, optimizer: null }
   const selection = { ...models }
-  for (const role of SELECTOR_ROLES) {
-    models[role] = details.models[role]?.model || null
-    selection[role] = details.selection?.[role]?.entry ?? null
+  for (const role of modelRoles(getConfig().features.harness)) {
+    if (details.models[role]) models[role] = details.models[role].model || null
+    if (details.selection?.[role]) selection[role] = details.selection[role].entry ?? null
   }
   updateModels(details.configured, models, entries, selection, defaultsChanged)
   cleanBrowserKey()

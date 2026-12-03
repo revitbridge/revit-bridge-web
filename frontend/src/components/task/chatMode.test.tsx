@@ -116,6 +116,19 @@ describe('the menu next to the input', () => {
     expect(render(older)).toBe('')
   })
 
+  it('explains each named profile and keeps the built-in and older-host options unchanged', () => {
+    const features = { ...local, chatModes: [...ALL, 'checked', 'plain'],
+      harness: { profiles: [{ name: 'checked', base: 'roles_analyst', roles: ['reviewer', 'scout'] },
+        { name: 'plain', base: 'roles', roles: [] }], roles: ['reviewer', 'scout'] } }
+    const html = render(features, 'checked')
+    expect(html).toContain('title="Analyst + planner + supervisor · Reviewer, Scout"')
+    expect(html).toContain('<option value="plain" title="Planner + supervisor">plain</option>')
+    expect(html).toContain('<option value="roles">Planner + supervisor</option>')
+    expect(render(local)).not.toMatch(/<option[^>]+title=/)
+    vi.stubGlobal('navigator', { languages: ['zh'] })
+    expect(render(features)).toContain('分析员、规划员与监督员 · 审稿员、侦察员')
+  })
+
   it('a pick the host does not offer shows as Auto', () => {
     expect(render({ chatModes: ['auto', 'roles'], chatModeDefault: 'roles' }, 'single'))
       .toContain('<option value="auto" selected="">Auto (Planner + supervisor)</option>')

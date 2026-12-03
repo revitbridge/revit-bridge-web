@@ -4,6 +4,15 @@ import { loadRuntimeConfig, parseRuntimeConfig } from './config'
 describe('the model library config', () => {
   const roles = { planner: 'Sketch', supervisor: null, analyst: null, optimizer: null }
   const entry = { name: 'Sketch', model: 'picture', source: 'file', vision: true }
+  it('reads harness model names and selections independently, leaving absent keys absent', () => {
+    const harness = { roles: ['reviewer', 'scout', 'looker'], profiles: [
+      { name: 'reviewed', base: 'roles_analyst', roles: ['reviewer'] },
+    ] }
+    const cfg = parseRuntimeConfig(JSON.stringify({ features: { harness, models: { reviewer: 'repair', scout: 42 },
+      modelSelection: { reviewer: 'Invalid name', looker: 'Vision' } } }))
+    expect(cfg.features.models).toEqual({ analyst: null, planner: null, supervisor: null, reviewer: 'repair', scout: null })
+    expect(cfg.features.modelSelection).toEqual({ ...roles, planner: null, reviewer: null, looker: 'Vision' })
+  })
   it('reads only public entry fields and the four role selections', () => {
     const cfg = parseRuntimeConfig(JSON.stringify({ features: {
       modelLibrary: [{ ...entry, base_url: 'https://private.example' }], modelSelection: roles,
@@ -47,6 +56,24 @@ describe('parseRuntimeConfig', () => {
       expect(cfg.apiBase).toBe(apiBase)
       expect(cfg.features).toMatchObject({ serverModel: true, byoModel: false, models: { planner: 'server-model' } })
       expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/config.json', apiBase + '/config.json'])
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('uses the API host’s profiles on a split deployment and preserves legacy mode choices', async () => {
+    const harness = { roles: ['scout'], profiles: [{ name: 'survey', base: 'roles_analyst', roles: ['scout'] }] }
+    const modes = { chatModes: ['auto', 'survey'], chatModeDefault: 'survey' }
+    const shell = { apiBase: 'https://split.example', features: { chatModes: ['auto', 'single'], chatModeDefault: 'single' } }
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    try {
+      fetch.mockResolvedValueOnce(Response.json(shell)).mockResolvedValueOnce(Response.json({ features: {
+        harness, ...modes, models: { scout: 'survey-model' }, modelSelection: { scout: 'Survey' },
+      } }))
+      expect((await loadRuntimeConfig()).features).toMatchObject({
+        harness, ...modes, models: { scout: 'survey-model' }, modelSelection: { scout: 'Survey' },
+      })
+      fetch.mockResolvedValueOnce(Response.json(shell)).mockResolvedValueOnce(Response.json({ features: {} }))
+      expect((await loadRuntimeConfig()).features).toMatchObject(shell.features)
     } finally { vi.unstubAllGlobals() }
   })
 

@@ -5,7 +5,7 @@
    modes to pick (a cloud host for a visitor, an older host) there is no choice: nothing is sent
    and the host runs its default. */
 
-import { uiText } from '../../utils/strings'
+import { roleLabel, uiText } from '../../utils/strings'
 import { create } from 'zustand'
 import { CHAT_MODES, getConfig, type ChatMode, type ResolvedMode, type RuntimeFeatures } from '../../config'
 
@@ -55,6 +55,14 @@ export function modeLabel(mode: ChatMode, resolved: ResolvedMode | null): string
   const name = mode === 'auto' && resolved ? resolved : mode
   const label = Object.hasOwn(MODE_LABELS, name) ? uiText(MODE_LABELS[name]) : name
   return mode === 'auto' && resolved ? `${uiText(MODE_LABELS.auto)} (${label})` : label
+}
+
+export function profileDescription(mode: ChatMode, harness: RuntimeFeatures['harness']): string | undefined {
+  const profile = harness?.profiles.find(p => p.name === mode)
+  if (!profile) return undefined
+  const base = modeLabel(profile.base, null)
+  const roles = profile.roles.map(role => roleLabel(role)).join(uiText(', '))
+  return roles ? `${base} · ${roles}` : base
 }
 
 interface ChatModeState {

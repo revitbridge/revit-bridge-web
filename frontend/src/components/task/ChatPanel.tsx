@@ -9,15 +9,17 @@
    with what the host found for each (the turn's `mentions` event); a pick the host
    found gone or not valid is marked when it is in the input again. */
 
-import { uiText } from '../../utils/strings'
+import { roleLabel, uiText } from '../../utils/strings'
 import { mentionLabel } from '../hostv2/mention/model'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { DesignerAnswers, Question, SentMention, SelectionState, MissingTool } from '../../types/api'
+import type { ChatMessage, DesignerAnswers, Question, SentMention, SelectionState, MissingTool } from '../../types/api'
 import type { FetchCandidates, Mention } from '../../types/hostv2'
 import { MentionInput } from '../hostv2/mention'
 import { TraceTimeline } from '../hostv2/trace'
+import { replyRole } from '../hostv2/trace/events'
 import Markdown from '../shared/Markdown'
 import PlanChecklist from './PlanChecklist'
+import ReviewNote from './ReviewNote'
 import Icon from '../shared/Icon'
 import ProjectContext from './ProjectContext'
 import { useContextLayout } from '../shared/usePanelLayout'
@@ -46,7 +48,7 @@ interface Props {
   onHide?: (id: string) => void
   onDestination?: (destination: 'authoring' | 'remote_mcp', request: string) => void
   onDismiss?: (index: number) => void
-  renderCards?: (message: number) => ReactNode
+  renderCards?: (message: number) => ReactNode[]
   onSubmitForm?: (text: string, answers: DesignerAnswers) => void
   highlight?: number
   title: string
@@ -95,6 +97,20 @@ function SentMentions({ mentions }: { mentions: SentMention[] }) {
       ))}
     </div>
   )
+}
+
+function ReplyText({ message, cards }: { message: ChatMessage; cards?: ReactNode[] }) {
+  const returned = message.reviewReturn
+  if (returned) {
+    return <>
+      <div className="markdown-body"><Markdown>{message.content.slice(0, returned.textOffset)}</Markdown></div>
+      {cards?.slice(0, returned.cardsBefore)}
+      <ReviewNote kind="returned" text={returned.note} />
+      <div className="markdown-body"><Markdown>{message.content.slice(returned.textOffset)}</Markdown></div>
+    </>
+  }
+  const placeholder = message.form || message.plan || message.missingTool || message.images?.length ? '' : '...'
+  return <div className="markdown-body"><Markdown>{message.content || placeholder}</Markdown></div>
 }
 
 export default function ChatPanel({ initialInput = '', title, transcript, questionMessage, questions = [], onSend, onAnswer, onReset, disabled, placeholder, hint, sketching,
@@ -181,14 +197,15 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
             <path d="m35 50 34 15 52-29M69 65V48l22-12m-22 12-12-5M91 36l16 7" />
             <path strokeWidth=".8" d="m87 14 42 18v10L87 24zM96 18v10m12-5v10m12-4v9" />
           </g></svg><h2>{uiText("Conversation")}</h2><p>{hint}</p></div>}
-        {transcript.messages.map((m, i) => (
-          <Fragment key={i}>
+        {transcript.messages.map((m, i) => {
+          const cards = m.role === 'assistant' ? renderCards?.(i) : undefined
+          const role = m.role === 'assistant' && replyRole(m.trace)
+          return <Fragment key={i}>
             {showTrace && m.role === 'assistant' && m.trace && m.trace.length > 0 && <TraceTimeline events={m.trace} />}
-            {m.role === 'assistant' && <div className="message-role"><Icon name="mark" />
-              {uiText(m.trace?.findLast(e => e.type === 'stage')?.role ?? 'planner')}</div>}
+            {role && <div className="message-role"><Icon name="mark" /><span data-role={role}>{roleLabel(role)}</span></div>}
             <div className={`chat-bubble ${m.role}`}>
               {m.role === 'assistant'
-                ? <div className="markdown-body"><Markdown>{m.content || (m.form || m.plan || m.missingTool || m.images?.length ? '' : '...')}</Markdown></div>
+                ? <ReplyText message={m} cards={cards} />
                 : m.content}
               {m.role === 'user' && m.mentions && m.mentions.length > 0 && <SentMentions mentions={m.mentions} />}
               {m.role === 'user' && m.sketch && <div className="chat-sketch">
@@ -214,7 +231,7 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
                 ? uiText("Image input is disabled for this planner. Your text was sent.")
                 : uiText('Capture context is disabled')}</p>}
               {m.plan && <PlanChecklist plan={m.plan} results={m.stepResults} />}
-              {m.role === 'assistant' && renderCards?.(i)}
+              {cards?.slice(m.reviewReturn?.cardsBefore ?? 0)}
               {i === questionMessage && !m.form && questions.length > 0 && onAnswer && (
                 <div className="question-list">
                   {questions.map(q => {
@@ -247,7 +264,7 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
                   disabled={disabled} onAnswer={onSubmitForm} />}
             </div>
           </Fragment>
-        ))}
+        })}
 
       </div>
       {onSend && (
