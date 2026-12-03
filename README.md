@@ -495,6 +495,10 @@ image support. The optimizer, reviewer and looker each inherit the planner's mod
 own selection or file mapping. The scout inherits the analyst's model on the same terms.
 The settings API accepts `reviewer`, `scout` and `looker` as selection roles.
 
+When adding or editing a library entry, leave the endpoint address field to look up models with the key you entered.
+If you enter the key afterward, the lookup starts then. Available models appear newest first.
+An existing entry can use its saved key. Choose a suggestion, use **Refresh models** to look again, or type a model name directly.
+
 The host stores these credentials in `secrets.json` under `REVIT_BRIDGE_WEB_HOME`. Choose a
 private directory outside the checkout and web root for this override. The defaults are
 `%APPDATA%/revit-bridge-web` on Windows, `~/Library/Application Support/revit-bridge-web`

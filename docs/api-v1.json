@@ -311,6 +311,104 @@
         }
       }
     },
+    "/api/v1/settings/models/discover": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Discover Models",
+        "description": "List the models at an entry's endpoint or at the endpoint being edited.",
+        "operationId": "discover_models_api_v1_settings_models_discover_post",
+        "parameters": [
+          {
+            "name": "x-admin-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DiscoverEntry"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DiscoverEndpoint"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The entry does not exist (unknown_entry).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid model settings (invalid_args).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address (rate_limited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider's model list is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsUnavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/models/library/{name}": {
       "put": {
         "tags": [
@@ -5716,6 +5814,82 @@
         ],
         "title": "DesignerAnswers"
       },
+      "DiscoverEndpoint": {
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Base Url"
+          },
+          "api_key": {
+            "type": "string",
+            "maxLength": 4096,
+            "format": "password",
+            "title": "Api Key",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_url"
+        ],
+        "title": "DiscoverEndpoint"
+      },
+      "DiscoverEntry": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "title": "Entry"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry"
+        ],
+        "title": "DiscoverEntry"
+      },
+      "DiscoveredModel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Id"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "owned_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created",
+          "owned_by"
+        ],
+        "title": "DiscoveredModel"
+      },
       "DraftToolRequest": {
         "properties": {
           "description": {
@@ -6197,6 +6371,28 @@
         ],
         "title": "ModelDetails"
       },
+      "ModelList": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/DiscoveredModel"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Models"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "models",
+          "truncated"
+        ],
+        "title": "ModelList"
+      },
       "ModelStatus": {
         "properties": {
           "configured": {
@@ -6209,6 +6405,34 @@
           "configured"
         ],
         "title": "ModelStatus"
+      },
+      "ModelsUnavailable": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "const": "models_unavailable",
+            "title": "Error"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unauthorized",
+              "not_found",
+              "timeout",
+              "unreachable",
+              "invalid_reply",
+              "too_large",
+              "redirect"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "reason"
+        ],
+        "title": "ModelsUnavailable"
       },
       "NewToken": {
         "properties": {
