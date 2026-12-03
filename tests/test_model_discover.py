@@ -1,5 +1,6 @@
 """Model lookup through the settings API, against a streaming in-process provider."""
 import asyncio
+import gzip
 import json
 import logging
 from pathlib import Path
@@ -19,10 +20,14 @@ KEY = "test-key-123456789012"
 OTHER_KEY = "test-key-987654321098"
 
 
+def json_reply(payload):
+    return httpx.Response(200, stream=httpx.ByteStream(json.dumps(payload).encode()))
+
+
 class Provider:
     def __init__(self):
         self.requests = []
-        self.reply = lambda _: httpx.Response(200, json={"data": []})
+        self.reply = lambda _: json_reply({"data": []})
 
     async def handle(self, request):
         self.requests.append(request)
@@ -65,7 +70,7 @@ def test_saved_and_typed_keys_stay_at_their_own_endpoint(client, provider, caplo
         ({"base_url": other + "/", "api_key": OTHER_KEY}, other, OTHER_KEY),
         ({"base_url": other}, other, None),
     ]:
-        provider.reply = lambda _: httpx.Response(200, json={"data": [
+        provider.reply = lambda _: json_reply({"data": [
             {"id": key or "public", "owned_by": "unused"}, {"id": "model", "owned_by": key}]})
         response = post(client, body)
         assert response.status_code == 200
@@ -116,7 +121,7 @@ def test_shapes_and_cleaning(client, provider, shape):
             {field: "Z\ud800", "created": True, "owned_by": "\udfff"}, {field: "  "},
             {field: 13}, {field: "a" * 201}, {field: "A" * 200, "owned_by": 123}, {}, None]
     body = rows if shape == "list" else {shape: rows}
-    provider.reply = lambda _: httpx.Response(200, content=json.dumps(body).encode())
+    provider.reply = lambda _: json_reply(body)
     response = post(client, {"base_url": BASE})
     assert response.status_code == 200
     assert response.json() == {"truncated": False, "models": [
@@ -130,7 +135,7 @@ def test_shapes_and_cleaning(client, provider, shape):
 @pytest.mark.parametrize("size", [500, 501])
 def test_cap_after_deduplication_and_sorting(client, provider, size):
     rows = [{"id": str(i), "created": i} for i in range(size)]
-    provider.reply = lambda _: httpx.Response(200, json=rows + rows)
+    provider.reply = lambda _: json_reply(rows + rows)
     reply = post(client, {"base_url": BASE}).json()
     assert reply["truncated"] is (size > 500)
     assert [row["created"] for row in reply["models"]] == list(reversed(range(size)))[:500]
@@ -147,7 +152,7 @@ def test_failure_is_safe_and_never_retried(client, provider, caplog, monkeypatch
             await asyncio.sleep(1)
         if reason == "unreachable":
             raise httpx.ConnectError(KEY)
-        return httpx.Response(status, text="<html>" + KEY, headers={
+        return httpx.Response(status, stream=httpx.ByteStream(("<html>" + KEY).encode()), headers={
             "Location": "https://redirect.example/target?q=" + KEY, "X-Diagnostic": KEY})
 
     provider.reply = reply
@@ -174,7 +179,7 @@ def test_no_provider_exception_chain(provider, caplog):
 
 def test_reflected_numeric_key_and_normalized_hostname(client, provider, caplog):
     numeric = "123456789012"
-    provider.reply = lambda _: httpx.Response(200, json={"data": [{"id": "m", "created": int(numeric)}]})
+    provider.reply = lambda _: json_reply({"data": [{"id": "m", "created": int(numeric)}]})
     response = post(client, {"base_url": BASE, "api_key": numeric})
     assert response.json()["models"] == [{"id": "m", "created": None, "owned_by": None}]
     assert_private(response, caplog, numeric)
@@ -186,10 +191,44 @@ def test_reflected_numeric_key_and_normalized_hostname(client, provider, caplog)
 
 @pytest.mark.parametrize("payload", [None, {"error": KEY}, {"data": {}}, {"models": "bad"}])
 def test_invalid_json_shape(client, provider, caplog, payload):
-    provider.reply = lambda _: httpx.Response(200, content=json.dumps(payload).encode())
+    provider.reply = lambda _: json_reply(payload)
     response = post(client, {"base_url": BASE, "api_key": KEY})
     assert response.status_code == 502 and response.json() == {"error": "models_unavailable", "reason": "invalid_reply"}
     assert_private(response, caplog, KEY)
+
+
+@pytest.mark.parametrize("created,expected", [
+    (-1, None), (0, 0), (253_402_300_799, 253_402_300_799), (253_402_300_800, None), (2**53 + 1, None),
+])
+def test_creation_timestamp_range(client, provider, created, expected):
+    provider.reply = lambda _: json_reply([{"id": "m", "created": created}])
+    response = post(client, {"base_url": BASE})
+    assert response.status_code == 200
+    assert response.json()["models"] == [{"id": "m", "created": expected, "owned_by": None}]
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "gzip, gzip", "identity, gzip", ""])
+def test_encoded_reply_rejected_before_body_is_read(client, provider, encoding):
+    reply = httpx.Response(200, headers={"Content-Encoding": encoding},
+                           stream=httpx.ByteStream(gzip.compress(b'{"data":[]}')))
+    provider.reply = lambda _: reply
+    response = post(client, {"base_url": BASE})
+    assert response.status_code == 502
+    assert response.json() == {"error": "models_unavailable", "reason": "invalid_reply"}
+    assert not reply.is_stream_consumed
+    assert reply.is_closed
+
+
+@pytest.mark.parametrize("encoding", [None, "identity", "  IdEnTiTy  "])
+def test_identity_reply(client, provider, encoding):
+    reply = json_reply([{"id": "m"}])
+    if encoding is not None:
+        reply.headers["Content-Encoding"] = encoding
+    provider.reply = lambda _: reply
+    response = post(client, {"base_url": BASE})
+    assert provider.requests[0].headers["Accept-Encoding"] == "identity"
+    assert response.status_code == 200
+    assert response.json()["models"] == [{"id": "m", "created": None, "owned_by": None}]
 
 
 def test_large_reply_stops_reading_and_closes(client, provider):

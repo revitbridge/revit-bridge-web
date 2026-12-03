@@ -14,7 +14,7 @@ const saved = { ...profile, base_url: base, name: 'Studio', source: 'saved', api
 const details = { configured: true, models: { planner: profile }, saved: {}, library: [saved] }
 let root: Root
 
-async function mount(language = 'en') {
+async function mount(language = 'en', library = [saved]) {
   vi.useFakeTimers()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   localStorage.setItem('rb_language', language)
@@ -24,7 +24,7 @@ async function mount(language = 'en') {
   const saves: Record<string, unknown>[] = []
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/config.json') return Response.json({ features: { mode: 'local' } })
-    if (url === endpoint) return Response.json(details)
+    if (url === endpoint) return Response.json({ ...details, library })
     if (url === endpoint + '/discover' && init?.method === 'POST') {
       return new Promise<Response>(reply => requests.push({ init, body: JSON.parse(String(init.body)), reply }))
     }
@@ -59,18 +59,46 @@ afterEach(() => {
 
 function enter(input: HTMLInputElement, value: string) {
   act(() => {
+    input.focus()
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
 const tick = (ms = 600) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
-const click = (button: HTMLButtonElement) => act(async () => button.click())
+async function click(button: HTMLButtonElement) {
+  act(() => button.focus())
+  await act(async () => button.click())
+}
 const result = (...ids: string[]) => Response.json({ models: ids.map(id => ({ id, created: null, owned_by: null })), truncated: false })
 
-it('debounces URL and key, cancels changes, ignores stale replies and saves a freely typed name', async () => {
+it('keeps the model and API labels in adjacent form grid cells', async () => {
+  const page = await mount()
+  const gridItems = page.model.form!.querySelectorAll(':scope > :not(datalist)')
+  expect(gridItems[2]).toBe(page.model.labels![0])
+  expect(gridItems[3].matches('label:has(> select)')).toBe(true)
+})
+
+it('waits for blur before sending a typed key, even across long pauses at valid URLs', async () => {
+  const page = await mount()
+  enter(page.key, key)
+  enter(page.url, 'https://provider')
+  await tick(2000)
+  expect(page.requests).toHaveLength(0)
+  enter(page.url, base)
+  await tick(2000)
+  expect(page.requests).toHaveLength(0)
+  act(() => page.url.blur())
+  await tick(599)
+  expect(page.requests).toHaveLength(0)
+  await tick(1)
+  expect(page.requests.map(request => request.body)).toEqual([{ base_url: base, api_key: key }])
+})
+
+it('debounces the key after URL blur, cancels changes, ignores stale replies and saves a freely typed name', async () => {
   const page = await mount()
   enter(page.name, 'Test')
   enter(page.url, base)
+  act(() => page.url.blur())
   await tick()
   expect(page.requests).toHaveLength(0)
   enter(page.key, 'test-key-first')
@@ -85,6 +113,8 @@ it('debounces URL and key, cancels changes, ignores stale replies and saves a fr
   const second = page.requests[1]
   enter(page.url, base + '/other')
   expect(second.init.signal?.aborted).toBe(true)
+  expect(page.status.textContent).toBe('')
+  act(() => page.url.blur())
   await tick()
   const current = page.requests[2]
   expect(current.body).toEqual({ base_url: base + '/other', api_key: key })
@@ -121,6 +151,25 @@ it('uses the saved entry until its key or address changes', async () => {
   expect(page.writes).not.toHaveBeenCalled()
 })
 
+it('looks up an entry on a host endpoint when the form opens without a stored entry key', async () => {
+  const page = await mount('en', [{ ...saved, base_url: host, key_set: false }])
+  await click(page.button('Edit'))
+  await tick(599)
+  expect(page.requests).toHaveLength(0)
+  await tick(1)
+  expect(page.requests.map(request => request.body)).toEqual([{ entry: 'Studio' }])
+})
+
+it('refreshes immediately when clicked from the URL input and cancels the blur timer', async () => {
+  const page = await mount()
+  enter(page.key, key)
+  enter(page.url, base)
+  await click(page.button('Refresh models'))
+  expect(page.requests.map(request => request.body)).toEqual([{ base_url: base, api_key: key }])
+  await tick()
+  expect(page.requests).toHaveLength(1)
+})
+
 it('looks up a host endpoint automatically and lets Refresh ask a keyless endpoint immediately', async () => {
   const page = await mount()
   enter(page.url, 'bad')
@@ -130,6 +179,7 @@ it('looks up a host endpoint automatically and lets Refresh ask a keyless endpoi
   expect(page.button('Refresh models').disabled).toBe(true)
   enter(page.key, '')
   enter(page.url, host + '/')
+  act(() => page.url.blur())
   await tick()
   expect(page.requests[0].body).toEqual({ base_url: host + '/' })
   await act(async () => page.requests[0].reply(result('single')))
@@ -163,6 +213,9 @@ it.each(['en', 'zh'])('shows the count, cutoff and each failure hint in %s and c
   expect(page.status.textContent).toBe(zh ? '正在查询模型...' : 'Looking up models...')
   await act(async () => page.requests[0].reply(result('one', 'two')))
   expect(page.status.textContent).toBe(zh ? '有 2 个可用模型' : '2 models available')
+  await click(refresh)
+  await act(async () => page.requests.at(-1)!.reply(result('one')))
+  expect(page.status.textContent).toBe(zh ? '有 1 个可用模型' : '1 model available')
   await click(refresh)
   const models = Array.from({ length: 500 }, (_, i) => ({ id: String(i), created: i, owned_by: null }))
   await act(async () => page.requests.at(-1)!.reply(Response.json({ models, truncated: true })))

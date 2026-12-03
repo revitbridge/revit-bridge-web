@@ -13,6 +13,7 @@ from backend.llm import clean_surrogates
 TIMEOUT = 10.0
 MAX_BYTES = 2 * 1024 * 1024
 MAX_MODELS = 500
+MAX_CREATED = 253_402_300_799  # Last Unix second in year 9999.
 _log = logging.getLogger(__name__)
 
 FailureReason = Literal["unauthorized", "not_found", "timeout", "unreachable", "invalid_reply", "too_large", "redirect"]
@@ -42,6 +43,8 @@ class _Unavailable(Exception):
 
 async def _check_status(response: httpx.Response):
     # Run before httpx even parses a redirect's Location.
+    if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+        raise _Unavailable("invalid_reply")
     if response.is_redirect:
         raise _Unavailable("redirect")
     if response.status_code in (401, 403):
@@ -76,7 +79,7 @@ def _parse(body: bytearray, key: str) -> ModelList:
         owner = row.get("owned_by")
         owner = clean_surrogates(owner)[:100] if isinstance(owner, str) and not (key and key in owner) else None
         created = row.get("created")
-        if type(created) is not int or (key and key in str(created)):
+        if type(created) is not int or not 0 <= created <= MAX_CREATED or (key and key in str(created)):
             created = None
         found[name] = DiscoveredModel(id=name, created=created, owned_by=owner)
 
@@ -95,7 +98,7 @@ async def discover(base_url: str, key: str) -> ModelList:
         ) as client:
             async with client.stream("GET", str(url).rstrip("/") + "/models", headers=headers) as response:
                 body = bytearray()
-                async for chunk in response.aiter_bytes():
+                async for chunk in response.aiter_raw():
                     if len(body) + len(chunk) > MAX_BYTES:
                         raise _Unavailable("too_large")
                     body.extend(chunk)

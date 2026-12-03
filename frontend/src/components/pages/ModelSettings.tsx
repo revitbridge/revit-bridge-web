@@ -107,6 +107,7 @@ function ModelLibrary({ entries, hostUrls }: { entries: LibraryModel[]; hostUrls
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [draft, setDraft] = useState(blankEntry)
+  const [urlFocused, setUrlFocused] = useState(false)
   const saved = editing ? entries.find(entry => entry.source === 'saved' && entry.name === draft.name) : undefined
   const url = draft.base_url.trim().replace(/\/+$/, '')
   const fillSingle = useCallback((model: string) => {
@@ -163,13 +164,15 @@ function ModelLibrary({ entries, hostUrls }: { entries: LibraryModel[]; hostUrls
         <label>{t.name}<input className="input-field" required disabled={editing} maxLength={40} pattern="[A-Za-z][A-Za-z0-9_\-]{0,39}"
           value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <label>{t.url}<input className="input-field" required type="url" value={draft.base_url}
+          onFocus={() => setUrlFocused(true)} onBlur={() => setUrlFocused(false)}
           onChange={e => setDraft({ ...draft, base_url: e.target.value })} /></label>
         <DiscoverModelField label={t.model} model={draft.model} baseUrl={draft.base_url} apiKey={draft.api_key}
           entry={saved?.base_url === url ? saved.name : undefined}
-          auto={!!draft.api_key || !!saved?.key_set || hostUrls.includes(url)}
-          onChange={model => setDraft({ ...draft, model })} onSingle={fillSingle} />
-        <label>{t.api}<select value={draft.api} onChange={e => setDraft({ ...draft, api: e.target.value })}>
-          <option>chat</option><option>responses</option></select></label>
+          auto={!urlFocused && (!!draft.api_key || !!saved?.key_set || hostUrls.includes(url))}
+          onChange={model => setDraft({ ...draft, model })} onSingle={fillSingle}>
+          <label>{t.api}<select value={draft.api} onChange={e => setDraft({ ...draft, api: e.target.value })}>
+            <option>chat</option><option>responses</option></select></label>
+        </DiscoverModelField>
         <label><input type="checkbox" checked={draft.vision} onChange={e => setDraft({ ...draft, vision: e.target.checked })} />{t.images}</label>
       </form>
       <label>{t.key}<ModelKeyInput value={draft.api_key} onChange={api_key => setDraft({ ...draft, api_key })} /></label>

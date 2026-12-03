@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { apiFetch, BridgeApiError } from '../../api/client'
 import { uiText } from '../../utils/strings'
 import { endpoint } from '../connect/modelLibrary'
@@ -32,59 +32,64 @@ function looksLikeEndpoint(value: string) {
 
 type Props = {
   label: string; model: string; baseUrl: string; apiKey: string; entry?: string; auto: boolean
-  onChange: (model: string) => void; onSingle: (model: string) => void
+  onChange: (model: string) => void; onSingle: (model: string) => void; children: ReactNode
 }
 
-export default function DiscoverModelField({ label, model, baseUrl, apiKey, entry, auto, onChange, onSingle }: Props) {
+export default function DiscoverModelField({ label, model, baseUrl, apiKey, entry, auto, onChange, onSingle, children }: Props) {
   const id = useId()
   const [lookup, setLookup] = useState<Lookup | null>(null)
-  const refresh = useRef<(() => void) | null>(null)
+  const controller = useRef<AbortController | null>(null)
+  const timer = useRef<number | undefined>(undefined)
   const valid = looksLikeEndpoint(baseUrl)
 
+  const refresh = useCallback(async () => {
+    window.clearTimeout(timer.current)
+    controller.current?.abort()
+    controller.current = new AbortController()
+    const { signal } = controller.current
+    setLookup({ hint: 'Looking up models...' })
+    try {
+      const body = entry && !apiKey ? { entry } : { base_url: baseUrl.trim(), ...(apiKey ? { api_key: apiKey } : {}) }
+      const list = await apiFetch<ModelList>(endpoint + '/discover', {
+        method: 'POST', signal, redirect: 'error', cache: 'no-store', body: JSON.stringify(body),
+      })
+      if (signal.aborted) return
+      setLookup({ list })
+      if (list.models.length === 1) onSingle(list.models[0].id)
+    } catch (error) {
+      if (!signal.aborted) setLookup({ hint: failureHint(error) })
+    }
+  }, [baseUrl, apiKey, entry, onSingle])
+
+  useEffect(() => () => {
+    controller.current?.abort()
+    setLookup(null)
+  }, [refresh])
+
   useEffect(() => {
-    if (!valid) return
-    let controller: AbortController | undefined
-    let timer: number | undefined
-    async function run() {
-      window.clearTimeout(timer)
-      controller?.abort()
-      controller = new AbortController()
-      const { signal } = controller
-      setLookup({ hint: 'Looking up models...' })
-      try {
-        const body = entry && !apiKey ? { entry } : { base_url: baseUrl.trim(), ...(apiKey ? { api_key: apiKey } : {}) }
-        const list = await apiFetch<ModelList>(endpoint + '/discover', {
-          method: 'POST', signal, redirect: 'error', cache: 'no-store', body: JSON.stringify(body),
-        })
-        if (signal.aborted) return
-        setLookup({ list })
-        if (list.models.length === 1) onSingle(list.models[0].id)
-      } catch (error) {
-        if (!signal.aborted) setLookup({ hint: failureHint(error) })
-      }
-    }
-    refresh.current = run
-    if (auto) timer = window.setTimeout(run, 600)
-    return () => {
-      window.clearTimeout(timer)
-      controller?.abort()
-      refresh.current = null
-      setLookup(null)
-    }
-  }, [baseUrl, apiKey, entry, auto, valid, onSingle])
+    if (auto && valid) timer.current = window.setTimeout(refresh, 600)
+    return () => window.clearTimeout(timer.current)
+  }, [auto, valid, refresh])
 
   const list = lookup && 'list' in lookup ? lookup.list : null
-  return <div>
+  return <>
     <label>{label}<input className="input-field" required list={id} aria-describedby={id + '-status'}
       value={model} onChange={e => onChange(e.target.value)} /></label>
     <datalist id={id}>{list?.models.map(({ id, owned_by }) =>
       <option key={id} value={id} label={owned_by ? id + ' - ' + owned_by : id} />)}</datalist>
-    <button className="btn-ghost btn-sm" type="button" disabled={!valid} onClick={() => refresh.current?.()}>
-      {uiText('Refresh models')}
-    </button>
-    <div id={id + '-status'} role="status" className="section-copy small">
-      {list ? uiText(list.truncated ? '{0} models available, list cut at 500' : '{0} models available', list.models.length)
-        : lookup && 'hint' in lookup && uiText(lookup.hint)}
+    {children}
+    <div>
+      <button className="btn-ghost btn-sm" type="button" disabled={!valid} onClick={refresh}>
+        {uiText('Refresh models')}
+      </button>
+      <div id={id + '-status'} role="status" className="section-copy small">
+        {list ? listStatus(list) : lookup && 'hint' in lookup && uiText(lookup.hint)}
+      </div>
     </div>
-  </div>
+  </>
+}
+
+function listStatus({ models, truncated }: ModelList) {
+  if (truncated) return uiText('{0} models available, list cut at 500', models.length)
+  return models.length === 1 ? uiText('1 model available') : uiText('{0} models available', models.length)
 }
