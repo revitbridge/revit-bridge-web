@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { apiFetch, BridgeApiError } from '../../api/client'
 import { getConfig, ROLES, selectorRoles } from '../../config'
 import { roleLabel } from '../../utils/strings'
@@ -108,6 +108,15 @@ function ModelLibrary({ entries, hostUrls }: { entries: LibraryModel[]; hostUrls
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [draft, setDraft] = useState(blankEntry)
   const [urlFocused, setUrlFocused] = useState(false)
+  const urlInput = useRef<HTMLInputElement>(null)
+  // Leaving the page (another tab or window) also blurs the address input. That is not the
+  // designer finishing the address, so the typed key must not go out: the blur is ignored and
+  // the state is read again when the page has focus.
+  useEffect(() => {
+    const sync = () => setUrlFocused(document.activeElement === urlInput.current)
+    window.addEventListener('focus', sync)
+    return () => window.removeEventListener('focus', sync)
+  }, [])
   const saved = editing ? entries.find(entry => entry.source === 'saved' && entry.name === draft.name) : undefined
   const url = draft.base_url.trim().replace(/\/+$/, '')
   const fillSingle = useCallback((model: string) => {
@@ -164,7 +173,8 @@ function ModelLibrary({ entries, hostUrls }: { entries: LibraryModel[]; hostUrls
         <label>{t.name}<input className="input-field" required disabled={editing} maxLength={40} pattern="[A-Za-z][A-Za-z0-9_\-]{0,39}"
           value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <label>{t.url}<input className="input-field" required type="url" value={draft.base_url}
-          onFocus={() => setUrlFocused(true)} onBlur={() => setUrlFocused(false)}
+          ref={urlInput} onFocus={() => setUrlFocused(true)}
+          onBlur={() => { if (document.hasFocus()) setUrlFocused(false) }}
           onChange={e => setDraft({ ...draft, base_url: e.target.value })} /></label>
         <DiscoverModelField label={t.model} model={draft.model} baseUrl={draft.base_url} apiKey={draft.api_key}
           entry={saved?.base_url === url ? saved.name : undefined}

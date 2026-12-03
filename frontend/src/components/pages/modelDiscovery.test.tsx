@@ -16,6 +16,8 @@ let root: Root
 
 async function mount(language = 'en', library = [saved]) {
   vi.useFakeTimers()
+  // jsdom's document never has focus; the page under test is the focused tab unless a test says otherwise.
+  if (!vi.isMockFunction(document.hasFocus)) vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   localStorage.setItem('rb_language', language)
   const writes = vi.spyOn(Storage.prototype, 'setItem')
@@ -91,6 +93,31 @@ it('waits for blur before sending a typed key, even across long pauses at valid 
   await tick(599)
   expect(page.requests).toHaveLength(0)
   await tick(1)
+  expect(page.requests.map(request => request.body)).toEqual([{ base_url: base, api_key: key }])
+})
+
+it('sends nothing when the address input is blurred by leaving the page', async () => {
+  const page = await mount()
+  enter(page.key, key)
+  enter(page.url, 'https://provider')
+  const hasFocus = vi.mocked(document.hasFocus).mockReturnValue(false)
+  act(() => page.url.blur())
+  await tick(2000)
+  expect(page.requests).toHaveLength(0)
+  // Back on the page with the input focused again: still typing.
+  hasFocus.mockReturnValue(true)
+  act(() => { page.url.focus(); window.dispatchEvent(new Event('focus')) })
+  enter(page.url, base)
+  await tick(2000)
+  expect(page.requests).toHaveLength(0)
+  // Leaving the page and coming back to another control counts as having left the address.
+  hasFocus.mockReturnValue(false)
+  act(() => page.url.blur())
+  await tick(2000)
+  expect(page.requests).toHaveLength(0)
+  hasFocus.mockReturnValue(true)
+  act(() => { page.key.focus(); window.dispatchEvent(new Event('focus')) })
+  await tick(600)
   expect(page.requests.map(request => request.body)).toEqual([{ base_url: base, api_key: key }])
 })
 
