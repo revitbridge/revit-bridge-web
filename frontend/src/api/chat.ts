@@ -78,6 +78,16 @@ export function httpChatErrorMessage(body: ApiErrorBody): string {
   return typeof body.message === 'string' && body.message.trim() ? body.message : uiText(turnFailed)
 }
 
+// The formatted card has structural newlines. Its individual spec fields must fit on one line.
+function hasUnexpectedCardBreaks(spec: Record<string, unknown>): boolean {
+  const unsafe = (value: unknown) => typeof value === 'string' && /[\p{Cc}\u2028\u2029]/u.test(value)
+  return unsafe(spec.task)
+    || (Array.isArray(spec.parameters) && spec.parameters.some(p => isRecord(p) && (unsafe(p.display) || unsafe(p.value))))
+    || (Array.isArray(spec.interpretations) && spec.interpretations.some(i => isRecord(i) ? Object.values(i).some(unsafe) : unsafe(i)))
+    || (Array.isArray(spec.steps) && spec.steps.some(unsafe))
+    || (isRecord(spec.selection) && isRecord(spec.selection.set_by) && unsafe(spec.selection.set_by.tool))
+}
+
 /* One SSE block ("event: x\ndata: y" or just "data: y") to an event; null for a blank,
    comment or malformed block. Pure, so it is unit-tested without fetch. */
 export function parseSseFrame(frame: string): HostEvent | null {
@@ -108,13 +118,9 @@ export function parseSseFrame(frame: string): HostEvent | null {
       reconcile: isRecord(parsed.reconcile) ? (parsed.reconcile as unknown as ReconcileResult) : null,
     }
     if (typeof parsed.card_id === 'string') spec.card_id = parsed.card_id
-    const selected = count(parsed.selection_count)
-    if (selected !== null) spec.selection_count = selected
-    const selection = parsed.spec.selection
-    if (isRecord(selection) && isRecord(selection.set_by)) {
-      const { tool } = selection.set_by
-      const size = count(selection.set_by.count)
-      if (typeof tool === 'string' && tool && size !== null) spec.assistant_selection = { tool, count: size }
+    if (hasUnexpectedCardBreaks(parsed.spec)) {
+      spec.errors.push({ code: 'unexpected_line_breaks', param: null,
+        message: uiText('This card contains unexpected line breaks and cannot be approved. Ask again.') })
     }
     if (isRecord(parsed.reconcile_error) && typeof parsed.reconcile_error.error === 'string') {
       spec.reconcile_error = parsed.reconcile_error as { error: string; message?: string }

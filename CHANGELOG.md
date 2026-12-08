@@ -18,6 +18,7 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Fixed
 
+- Chat blocks approval when an individual card field contains a line break or control character and keeps the full card visible for review.
 - Selection-target cards show the selected-element count once. When the selection matches one the assistant set in the conversation, a single localized label identifies the tool.
 - If approval returns `revit_unreachable`, the card keeps both Confirm and Decline available. Reconnecting Revit lets the designer retry the same card.
 - Chat displays host messages for HTTP errors without a built-in translation. Sketch resolution returns host-written messages for `view_changed` and `invalid_args` and logs the original diagnostics as warnings.

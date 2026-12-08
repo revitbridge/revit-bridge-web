@@ -5,6 +5,7 @@ const zh: Record<string, string> = {
   "Could not reach Revit.": "无法连接 Revit.",
   "Could not reach Revit. Reconnect and retry this card.": "无法连接 Revit. 重新连接后可重试这张任务卡.",
   "The task card is invalid.": "任务卡无效.",
+  "This card contains unexpected line breaks and cannot be approved. Ask again.": "这张任务卡包含意外的换行符, 无法确认. 请重新提问.",
   "There is no ready card to confirm.": "当前没有可确认的任务卡.",
   "A turn is already in progress.": "上一轮对话仍在进行.",
   "The selection changed. Select the elements again.": "选择已更改, 请重新选择构件.",

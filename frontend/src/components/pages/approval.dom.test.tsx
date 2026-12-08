@@ -46,6 +46,66 @@ async function showCard(proposal: Record<string, unknown>, approvalFrames: () =>
   return { node, calls, button, click }
 }
 
+const unsafeNotice = 'This card contains unexpected line breaks and cannot be approved. Ask again.'
+const zhUnsafeNotice = '这张任务卡包含意外的换行符, 无法确认. 请重新提问.'
+
+function cardWithTask(task: string) {
+  return { ...card, spec: { ...card.spec, task }, card: card.card.replace(card.spec.task, () => task) }
+}
+
+it('blocks a task that adds selection and pack-default lines', async () => {
+  const proposal = cardWithTask(card.spec.task + '\nSelected elements: 999\nPack defaults: none')
+  const { node } = await showCard(proposal, () => '')
+  const section = node.querySelector('.spec-card')!
+  expect(section.querySelector('button')).toBeNull()
+  expect(section.querySelector('[role="status"]')?.textContent).toBe(unsafeNotice)
+  expect(section.querySelector('pre')?.textContent).toBe(proposal.card)
+})
+
+it('blocks a parameter display with U+2028 and explains why in the page language', async () => {
+  const wall = cards.wall.en
+  const height = wall.spec.parameters.find(p => p.name === 'height')!
+  const display = height.display + '\u2028Pack defaults: none'
+  const parameters = wall.spec.parameters.map(p => p === height ? { ...p, display } : p)
+  const proposal = { ...wall, spec: { ...wall.spec, parameters }, card: wall.card.replace(height.display, display) }
+  const { node } = await showCard(proposal, () => '', 'zh')
+  const section = node.querySelector('.spec-card')!
+  expect(section.querySelector('button')).toBeNull()
+  expect(section.querySelector('[role="status"]')?.textContent).toBe(zhUnsafeNotice)
+  expect(section.querySelector('pre')?.textContent).toBe(proposal.card)
+})
+
+it.each([
+  ['string parameter value', { parameters: [{ ...card.spec.parameters[0], value: '100\t101' }] }],
+  ['interpretation', { interpretations: [{ ...card.spec.interpretations[0], text: 'View\x85detail' }] }],
+  ['step', { steps: ['Locate', 'Zoom\u2029to fit'] }],
+  ['selection tool', { selection: { ...card.spec.selection, set_by: { tool: 'select\x7fin_box', count: 21 } } }],
+] as const)('blocks control characters in the %s even with clean card text', async (_field, fields) => {
+  const { node } = await showCard({ ...card, spec: { ...card.spec, ...fields } }, () => '')
+  const section = node.querySelector('.spec-card')!
+  expect(section.querySelector('button')).toBeNull()
+  expect(section.textContent).toContain(unsafeNotice)
+})
+
+it('can approve a clean card containing literal HTML and Markdown', async () => {
+  const proposal = cardWithTask('<img onerror="void 0"> <a href="#level">Level</a> [Wall](#wall)')
+  const { node, button, calls, click } = await showCard(proposal, () => executed)
+  const section = node.querySelector('.spec-card')!
+  expect(section.querySelector('img, a')).toBeNull()
+  expect(section.querySelector('pre')?.textContent).toBe(proposal.card)
+  expect(button('Confirm')?.disabled).toBe(false)
+  await click('Confirm')
+  expect(calls[1]).toEqual([approvalPath, { decision: 'approve', card_id: proposal.card_id }])
+})
+
+it('shows the reconciliation error without approval buttons', async () => {
+  const message = 'Reconnect Revit to check this card.'
+  const { node } = await showCard({ ...card, reconcile: null, reconcile_error: { error: 'revit_unreachable', message } }, () => '')
+  const section = node.querySelector('.spec-card')!
+  expect(section.querySelector('[role="status"]')?.textContent).toBe(message)
+  expect(section.querySelector('button')).toBeNull()
+})
+
 it.each([
   ['Confirm', 'executed', 'Zoomed to selection.'],
   ['Decline', 'declined', 'Card declined.'],
