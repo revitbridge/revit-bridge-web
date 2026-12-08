@@ -6,6 +6,8 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Breaking
 
 - Chat now uses an in-process revit-harness service per device. The host chat engine, chat modes, profile and reviewer settings, role handoffs, multi-step plans, saved workflow UI and APIs, automatic execution and host benchmark were removed. Existing workflow files stay on disk.
@@ -1064,7 +1066,8 @@ First standalone release of the demo host, split out of the former
   and every `openai` / `google-genai` / `cohere` / `chromadb` dependency.
 - `/api/settings` and `/api/config`: model settings are per-request headers now.
 
-[Unreleased]: https://github.com/revitbridge/revit-bridge-web/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/revitbridge/revit-bridge-web/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/revitbridge/revit-bridge-web/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/revitbridge/revit-bridge-web/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/revitbridge/revit-bridge-web/releases/tag/v0.2.0
 [0.1.0]: https://github.com/revitbridge/revit-bridge-web/releases/tag/v0.1.0
