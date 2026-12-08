@@ -8,7 +8,7 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ### Added
 
-- Chat can activate a named Revit view on the local machine or a paired device. The designer confirms the view name and sees the active view in the execution report.
+- Chat can activate a named Revit view on the local machine or a paired device. The designer confirms the view name and sees the active view in the execution report. The assistant reads the names of the views that can be opened first and says which views share a name instead of proposing a switch that Revit would refuse. Requires `revit-harness==0.1.3`.
 
 ### Fixed
 

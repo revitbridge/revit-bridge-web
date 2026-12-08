@@ -5,7 +5,8 @@ from time import monotonic
 
 from revit_bridge import view_commands
 from revit_bridge.capabilities import ToolStore
-from revit_harness.embed import Approvals, Harness, ModelPort, ModelTarget, Ports, Service, TurnOptions
+from revit_harness.embed import (Approvals, Harness, ModelPort, ModelTarget, Ports, Service, TurnOptions,
+                                 list_views)
 
 from backend import chat_context, models_file
 from backend.api import bridge
@@ -68,6 +69,9 @@ class WebRevit:
     async def open_view(self, name: str) -> dict:
         return await view_commands.open_view(await self.client(), name, ledger=self.ledger,
                                              host=self.host, scope=self.scope)
+
+    async def list_views(self) -> dict:
+        return await list_views(await self.client(), ledger=self.ledger, host=self.host, scope=self.scope)
 
     def pack_for(self, spec):
         return bridge.pack_for(spec, self.store)

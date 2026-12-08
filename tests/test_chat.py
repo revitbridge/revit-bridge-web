@@ -143,6 +143,45 @@ def test_open_view_approval_activates_once_and_reports(env, make_client, revit, 
         assert len(get_log_store().calls_of_session(sid)) == 1
 
 
+@pytest.mark.parametrize("cloud", [False, True], ids=["local-tcp", "device-relay"])
+def test_view_names_are_read_on_the_right_device_before_the_card(env, make_client, revit, model, cloud):
+    """Mutations: drop WebRevit.list_views, read on the local add-in in cloud mode, or let a shared name reach a card."""
+    from tests.test_selection_capture import native
+
+    reads = []
+    views = [{"Id": 32, "Name": "L1", "Type": "FloorPlan", "Level": "L1"},
+             {"Id": 36, "Name": "L1", "Type": "CeilingPlan", "Level": "L1"},
+             {"Id": 40, "Name": "L1 - Plumbing", "Type": "FloorPlan", "Level": "L1"}]
+
+    def dry_run(params):
+        reads.append(params)
+        return {"success": True, "rolled_back": True, "fingerprint": "fp",
+                "result": json.dumps({"Views": views, "Total": 3, "Truncated": False, "ActiveViewId": 36})}
+
+    native(revit, {"dry_run_code_in_revit": dry_run, "activate_view_in_revit": lambda params: pytest.fail("activated")})
+    if not cloud:
+        env.setenv("DEPLOY_MODE", "local")
+        env.delenv("ADMIN_PASSWORD")
+        env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with ExitStack() as stack:
+        client = stack.enter_context(make_client(**({} if cloud else LOCAL)))
+        device = stack.enter_context(relay_device(client, revit.handler)) if cloud else {}
+        headers = {**HEADERS, **device}
+        model.turns.append(tool_turn(("query", {"kind": "views", "args": {"type": "FloorPlan"}})))
+        model.turns.append(tool_turn(("open_view", {"name": "L1"})))
+        model.turns.append(tool_turn(("open_view", {"name": "L1 - Plumbing"})))
+        sid, frames = start(client, "Switch to a plan view", headers)
+        card, = events(frames, "spec")
+        assert card["spec"]["action"] == {"kind": "open_view", "name": "L1 - Plumbing"}
+        assert len(reads) == 1 and reads[0]["parameters"] == [] and "list views (read only)" in reads[0]["code"]
+        shared = model.requests[2]["messages"][-1]["content"]
+        assert "CeilingPlan" in shared and "Matching views" in shared
+        if cloud:
+            assert not any(r["method"] == "dry_run_code_in_revit" for r in revit.requests)
+        scope = device.get("X-Device-Id", "local")
+        assert [(r["action"], r["host"], r["scope"]) for r in bridge.get_ledger().recent(5, scope=scope)] == [("dry_run", "web", scope)]
+
+
 def test_unreachable_open_view_keeps_the_same_card(local_chat, model, revit, monkeypatch):
     """Mutation: spend the pending view card when the pre-execution connection fails."""
     from tests.test_selection_capture import native
