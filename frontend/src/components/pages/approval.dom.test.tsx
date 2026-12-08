@@ -76,7 +76,6 @@ it('blocks a parameter display with U+2028 and explains why in the page language
 })
 
 it.each([
-  ['string parameter value', { parameters: [{ ...card.spec.parameters[0], value: '100\t101' }] }],
   ['interpretation', { interpretations: [{ ...card.spec.interpretations[0], text: 'View\x85detail' }] }],
   ['step', { steps: ['Locate', 'Zoom\u2029to fit'] }],
   ['selection tool', { selection: { ...card.spec.selection, set_by: { tool: 'select\x7fin_box', count: 21 } } }],

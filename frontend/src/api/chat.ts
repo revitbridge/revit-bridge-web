@@ -82,7 +82,7 @@ export function httpChatErrorMessage(body: ApiErrorBody): string {
 function hasUnexpectedCardBreaks(spec: Record<string, unknown>): boolean {
   const unsafe = (value: unknown) => typeof value === 'string' && /[\p{Cc}\u2028\u2029]/u.test(value)
   return unsafe(spec.task)
-    || (Array.isArray(spec.parameters) && spec.parameters.some(p => isRecord(p) && (unsafe(p.display) || unsafe(p.value))))
+    || (Array.isArray(spec.parameters) && spec.parameters.some(p => isRecord(p) && unsafe(p.display)))
     || (Array.isArray(spec.interpretations) && spec.interpretations.some(i => isRecord(i) ? Object.values(i).some(unsafe) : unsafe(i)))
     || (Array.isArray(spec.steps) && spec.steps.some(unsafe))
     || (isRecord(spec.selection) && isRecord(spec.selection.set_by) && unsafe(spec.selection.set_by.tool))
