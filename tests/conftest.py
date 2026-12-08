@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import config, log_store, relay, skill_store, session, sketches
+from backend import config, log_store, relay, skill_store, sketches
 from backend.api import devices
 
 
@@ -15,7 +15,7 @@ def _no_dns(monkeypatch):
     """No test resolves a name: the host name in a browser-supplied model endpoint answers
     one global address (the model transport is mocked, nothing connects to it). Tests of
     the endpoint check install their own answers."""
-    from backend import llm
+    from backend import model_endpoint as llm
 
     async def public(host: str, port: int) -> list[str]:
         return ["93.184.215.14"]
@@ -23,40 +23,9 @@ def _no_dns(monkeypatch):
     monkeypatch.setattr(llm, "resolve_addresses", public)
 
 
-@pytest.fixture
-def steady_snapshot_clock(monkeypatch):
-    """The package's snapshot reports ``duration_ms`` 0, one digit as in the recorded bytes.
-
-    ``take_snapshot`` (``revit_bridge.snapshot.project``) times itself with ``time.monotonic``.
-    A byte comparison zeroes the value in the text, but the ``get_project_snapshot`` tool event
-    also reports the result's ``size``, one longer when the duration has two digits. Only that
-    module's clock stops: the event loop, the Revit client's timeouts and the host's own ``ms``
-    keep the real one. The stand-in has ``monotonic`` only: should the package read anything
-    else from ``time`` there, the snapshot fails and so does the comparison, and without a
-    module-level ``time`` the fixture itself fails."""
-    from revit_bridge.snapshot import project
-    monkeypatch.setattr(project, "time", SimpleNamespace(monotonic=lambda: 0.0))
-
-
-@pytest.fixture(autouse=True)
-def _fresh_usage_option_memory():
-    """Which endpoints refused ``stream_options`` is process state: no test inherits it."""
-    from backend import llm
-    llm.reset_usage_option_memory()
-    yield
-    llm.reset_usage_option_memory()
-
-
 # The cloud host's ADMIN_PASSWORD in every test that does not set its own (a cloud host
 # refuses to start without one). Deliberately not the "hunter2" the tests send.
 FIXTURE_ADMIN_PASSWORD = "fixture-admin-password"
-
-
-@pytest.fixture(params=[" ", "\t", "\n", "\r", "\u00a0", "\u200b", "\u2060"],
-                ids=["space", "tab", "lf", "cr", "nbsp", "zero-width-space", "word-joiner"])
-def marked_host_text(request):
-    from backend.harness.handoffs import FROM_HOST
-    return FROM_HOST.replace("; ", ";" + request.param)
 
 
 def builtin_pack_names() -> set[str]:
@@ -77,9 +46,7 @@ def env(tmp_path, monkeypatch):
 
     The host is a cloud one (DEPLOY_MODE=cloud with FIXTURE_ADMIN_PASSWORD): the
     suite written before deploy modes describes that host. Tests of a local host
-    use ``local_env``. Its chat is the one model loop (LLM_SINGLE_MODEL=1): the suite
-    written before the roles describes that loop, and passing unchanged is what shows
-    the switch keeps it. Tests of the roles use ``roles_env``."""
+    use ``local_env``."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     # The package's own data root (user packs, usage.json, evidence) must not
     # be the developer's real one.
@@ -93,13 +60,11 @@ def env(tmp_path, monkeypatch):
                 "ADMIN_PASSWORD", "CAPTURE_CONTEXT", "REMOTE_MCP", "MCP_BRIDGE_REQUIRE_SLOT_TOKEN", "MCP_BRIDGE_SLOT_TOKEN_1",
                 "MCP_BRIDGE_SLOT_TOKEN_FILE_1", "CORS_ORIGINS",
                 "PUBLIC_WS_BASE", "MAX_SLOTS", "MAX_DEVICES", "CHAT_RATE_LIMIT",
-                "DEPLOY_MODE", "HOST", "PORT", "BIND_ADDRESS", "REVIT_BRIDGE_WEB_CONTAINER", "MODELS_FILE",
-                "HARNESS_FILE",
-                "LLM_SINGLE_MODEL", "ROLES_PLANNER_TOOLS", "ROLES_ANALYST"):
+                "DEPLOY_MODE", "HOST", "PORT", "BIND_ADDRESS", "REVIT_BRIDGE_WEB_CONTAINER", "MODELS_FILE", "ALLOW_BROWSER_KEYS"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("DEPLOY_MODE", "cloud")
     monkeypatch.setenv("ADMIN_PASSWORD", FIXTURE_ADMIN_PASSWORD)
-    monkeypatch.setenv("LLM_SINGLE_MODEL", "1")
+
     _reset()
     yield monkeypatch
     _reset()
@@ -110,17 +75,6 @@ def local_env(env):
     """A local host (DEPLOY_MODE=local, no ADMIN_PASSWORD); returns monkeypatch."""
     env.setenv("DEPLOY_MODE", "local")
     env.delenv("ADMIN_PASSWORD", raising=False)
-    _reset()
-    return env
-
-
-@pytest.fixture
-def roles_env(env):
-    """The three roles: no LLM_SINGLE_MODEL and ROLES_ANALYST=on (mode roles_analyst, what
-    tests/test_roles.py describes; the host's default is planner + supervisor, mode roles);
-    returns monkeypatch."""
-    env.delenv("LLM_SINGLE_MODEL", raising=False)
-    env.setenv("ROLES_ANALYST", "on")
     _reset()
     return env
 
@@ -137,7 +91,7 @@ def _reset() -> None:
     relay.reset_relay()
     devices.reset_device_store()
     sketches.reset_sketch_store()
-    session._store = None
+
 
 
 @pytest.fixture

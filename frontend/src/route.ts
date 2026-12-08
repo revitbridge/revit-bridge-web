@@ -1,7 +1,7 @@
 export const WORKBENCH_PATH = '/capabilities/workbench'
 export const AUTHORING_PATH = '/capabilities/authoring'
 export const TOKEN_PATH = '/token'
-export const TABS = ['Chat', 'Tools', 'Workflows', 'Evidence', 'Settings'] as const
+export const TABS = ['Chat', 'Tools', 'Evidence', 'Settings'] as const
 export type Tab = typeof TABS[number]
 export type CapabilitiesView = 'packs' | 'workbench' | 'authoring' | 'skills'
 export type SettingsView = 'models' | 'connection' | 'usage' | 'remote-mcp'
@@ -21,7 +21,6 @@ export function viewOf(pathname: string): View {
   if (path === WORKBENCH_PATH) return { tab: 'Tools', capabilities: 'workbench' }
   if (path === AUTHORING_PATH) return { tab: 'Tools', capabilities: 'authoring' }
   if (path === '/tools') return { tab: 'Tools', capabilities: 'packs', ...tool }
-  if (path === '/workflows') return { tab: 'Workflows', capabilities: 'packs' }
   if (path === '/evidence') return { tab: 'Evidence', capabilities: 'packs' }
   if (path === '/settings/remote-mcp') return { tab: 'Settings', capabilities: 'packs', settings: 'remote-mcp' }
   if (path === TOKEN_PATH || path === '/settings' || path === '/settings/connection') {
@@ -35,7 +34,6 @@ export function pathOf(view: View): string {
   switch (view.tab) {
     case 'Tools': return view.capabilities === 'workbench' ? WORKBENCH_PATH : view.capabilities === 'authoring' ? AUTHORING_PATH : '/tools' + linked
     case 'Evidence': return '/evidence'
-    case 'Workflows': return '/workflows'
     case 'Settings': return view.settings === 'usage' ? TOKEN_PATH : view.settings && view.settings !== 'models' ? '/settings/' + view.settings : '/settings'
     case 'Chat': return '/' + linked
   }

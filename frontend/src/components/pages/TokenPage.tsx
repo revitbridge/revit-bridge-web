@@ -1,8 +1,4 @@
-/* Token: the measured runs (GET /api/usage/runs - the chats sent with an X-Run-Label, as
-   the token bench does), read-only. Each run's calls and token counts, per role when the
-   host gives them; pick two to see them side by side with the differences. Unknown counts
-   show as '-'; a total with an unknown in it is unknown. Admin only on a cloud host. */
-
+/* Calls and tokens for labeled runs from GET /api/usage/runs. */
 import { uiText } from '../../utils/strings'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
@@ -117,7 +113,7 @@ export function TokenView({ state, pair, gate, adminToken, onRefresh, onToggle, 
             {state.loading ? uiText("Loading...") : uiText("Refresh")}
           </button>
         </div>
-        <p className="section-copy small" style={{ marginTop: 0 }}>{uiText("The runs measured with a run label (the")} <code>{uiText("X-Run-Label")}</code> {uiText("header the token bench sends): calls and tokens per run, and per role and model. Read-only. A count the provider did not report shows as -, and so does any total that includes one. Pick two runs to compare them.")}</p>
+        <p className="section-copy small" style={{ marginTop: 0 }}>{uiText("Group calls by run with the")} <code>{uiText("X-Run-Label")}</code> {uiText("header. Pick two runs to compare usage by role and model. A dash means the provider omitted a count.")}</p>
         {gate.askToken && (
           <input type="password" className="input-field" value={adminToken} onChange={e => onAdminToken(e.target.value)}
             placeholder={uiText("Admin password")} autoComplete="off" style={{ maxWidth: 320 }} />

@@ -156,7 +156,6 @@ function CloudConnectPage({ deps }: { deps?: PairingDeps }) {
 
 /* Each role's model as the host announces it (/config.json features.models). */
 function HostModels() {
-  const { models, modelsFile, roles, chatModeDefault, harness } = getConfig().features
-  const base = harness?.profiles.find(profile => profile.name === chatModeDefault)?.base ?? chatModeDefault
-  return <RoleModels models={models} modelsFile={modelsFile} roles={roles} chatModeDefault={base} />
+  const { models, modelsFile } = getConfig().features
+  return <RoleModels models={models} modelsFile={modelsFile} />
 }

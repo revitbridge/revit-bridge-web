@@ -1,68 +1,4 @@
-"""The model of each role: the optional models file, ``models.yml``.
-
-    models:
-      main:  { base_url: https://example/v1, model: some-model, api_key_env: LLM_API_KEY }
-      small: { base_url: https://example/v1, model: some-small-model, api_key_env: LLM_API_KEY }
-    roles:
-      analyst: small
-      planner: main
-      supervisor: small
-
-This file describes deployment role mappings and provider options. Its path is ``MODELS_FILE``, by default ``models.yml`` in
-``DATA_DIR`` (``WebSettings.models_file``). A page selection chooses a complete file or saved entry
-before applying any deployment defaults. With no valid selection the following rules apply.
-
-- **No file at the default path**: nothing changes. Every role's model is the one of
-  ``LLM_BASE_URL`` / ``LLM_MODEL`` / ``LLM_API_KEY`` and the request's ``X-LLM-*``
-  headers, exactly as without this module (``resolve`` calls ``backend.llm.resolve_llm``
-  with the eligible headers and server defaults).
-- **``MODELS_FILE`` naming a path with no file**: the host refuses to start (the
-  operator meant a file; running on another model instead would be a silent change).
-- **A file**: read and checked once, at startup (``get_models`` from ``create_app``). Any
-  problem refuses the start with a ``ConfigError`` naming the file, the field and the
-  problem - never a value from the file, which could be a key someone pasted. An entry
-  has ``base_url`` (``https://``, or ``http://`` to a loopback address - to any host with
-  ``LLM_ALLOW_HTTP=1``; no user name, password, query or fragment), ``model``, ``api_key_env`` (the NAME of the environment
-  variable that holds the key: capital letters, digits and ``_``) and optionally
-  ``max_tokens``, ``temperature`` and the provider options below. Any other field is
-  refused - ``api_key``, ``key``, ``token``, ``extra_headers`` included: keys never go in
-  this file. Only ``planner`` is required. The analyst and supervisor default to its file entry.
-  Without their own selection or mapping the optimizer, reviewer and looker inherit the planner's
-  effective model, and the scout inherits the analyst's.
-  YAML aliases and a key given twice in one mapping are refused.
-- **Keys are read at call time**: ``api_key_env`` is looked up in the environment on
-  every ``resolve``. A variable that is not set is no startup error (the browser may
-  bring ``X-LLM-Key``); a call without any key is refused the way a missing
-  ``LLM_API_KEY`` is (``chat.py``, 400).
-- **The ``X-LLM-*`` headers keep their meaning**: they replace the entry the planner
-  points to, for that request only, field by field as they replace ``LLM_*`` without
-  the file - a request naming its own base URL must bring its own key, and the
-  browser endpoint check (``backend.llm``: https on a public address unless
-  ``LLM_ALLOW_HTTP=1``) applies to that URL as before. A role whose entry is another
-  one is not affected. There are no per-role headers.
-- **Base URL check**: the host checks a browser-supplied URL (``X-LLM-Base-Url``) and
-  never ``LLM_BASE_URL``, the operator's own setting. The file's entries are the
-  operator's settings too and are treated like ``LLM_BASE_URL``; they are parsed with
-  the same parser (``backend.llm.endpoint``) and must be https, or http to loopback -
-  or http to any host with ``LLM_ALLOW_HTTP=1``, the switch that lets the browser's
-  endpoint use http, with the same meaning.
-- Provider options of an entry (``backend.llm``), each sent only when set:
-
-  - ``api``: ``chat`` (default, ``<base_url>/chat/completions``) or ``responses``
-    (``<base_url>/responses``, OpenAI's Responses api: models that take tools only there);
-  - ``max_tokens_param``: ``max_tokens`` (default) or ``max_completion_tokens`` - chat api
-    only (the responses api sends ``max_output_tokens``);
-  - ``reasoning_effort``: ``low``, ``medium``, ``high`` or ``xhigh``;
-  - ``timeout_s``: seconds a read may wait, 10 to 900 (default ``backend.llm.DEFAULT_TIMEOUT``,
-    300).
-
-- An entry's ``max_tokens`` / ``temperature`` and provider options go with its endpoint and
-  model: a request whose headers replace either gets ``stream_completion``'s defaults - the
-  chat api, as without the file.
-
-``/config.json`` shows the model NAME of each role (``config_features``): no URL, no
-key, no variable name.
-"""
+"""Deployment model catalogue, settings precedence and request targets."""
 from __future__ import annotations
 
 import asyncio
@@ -82,17 +18,22 @@ from backend.config_file import (
     ConfigYamlLoader as ModelsYamlLoader, entry_label as entry_label, read_config_file, shown_field,
 )
 from backend.config import ConfigError, WebSettings, get_settings
-from backend.harness.names import ALL_ROLES, ANALYST, CHAT_ROLES, INHERITS, OPTIMIZER, PLANNER, SUPERVISOR
 from backend.model_settings import ModelStore, Profile, StoreUnavailable, masked, read_profiles, store_exists
-from backend.llm import (
-    APIS, BROWSER_KEYS_DISABLED, HEADER_BASE_URL, HEADER_KEY, HEADER_MODEL, MAX_TOKENS_PARAMS, REASONING_EFFORTS, RESPONSES_API, LLMError, LLMSettings,
-    endpoint,
+from revit_harness.llm import (
+    APIS, MAX_TOKENS_PARAMS, REASONING_EFFORTS, RESPONSES_API, LLMError, LLMSettings, ModelTarget,
+)
+from backend.model_endpoint import (
+    BROWSER_KEYS_DISABLED, HEADER_BASE_URL, HEADER_KEY, HEADER_MODEL, endpoint,
     has_credential, is_loopback_host, resolve_llm,
 )
 
+PLANNER, LOOKER = "planner", "looker"
+ALL_ROLES = (PLANNER, LOOKER)
+HOST_TITLE = "revit-bridge-web"
+
 _log = logging.getLogger("backend.models")
 
-ROLES = CHAT_ROLES
+ROLES = ALL_ROLES
 REQUIRED_FIELDS = ("base_url", "model", "api_key_env")
 OPTIONAL_FIELDS = ("max_tokens", "temperature", "api", "max_tokens_param", "reasoning_effort", "timeout_s", "vision")
 ENTRY_FIELDS = ", ".join(REQUIRED_FIELDS + OPTIONAL_FIELDS)
@@ -145,61 +86,14 @@ class ModelsFile:
     roles: Mapping[str, str]               # every role in ROLES -> the name of its entry
 
     def entry(self, role: str) -> ModelEntry:
-        return self.entries[self.roles[role]]
+        return self.entries[self.roles.get(role, self.roles[PLANNER])]
 
     def model_names(self) -> dict[str, str]:
         names = {}
-        for role in ROLES:
+        for role in self.roles:
             entry = self.entry(role)
             names[role] = "" if has_credential(entry.model, entry.api_key()) else entry.model
         return names
-
-
-@dataclass(frozen=True)
-class ModelTarget:
-    """Where one model call of a role goes: ``llm`` (base URL, model, key) for
-    ``stream_completion``, the models file's entry (None without the file) and the
-    entry's completion and provider options, when they apply. ``max_tokens`` is the entry's,
-    else ``LLM_MAX_TOKENS`` when set (None: ``backend.llm.DEFAULT_MAX_TOKENS``).
-    ``browser_model``: the browser's ``X-LLM-Base-Url`` / ``X-LLM-Model`` chose the endpoint or
-    the model, so no entry option applies (the chat's notice of a used-up limit says how it can
-    be raised then)."""
-    llm: LLMSettings
-    entry: str | None = None
-    max_tokens: int | None = None
-    temperature: float | None = None
-    api: str | None = None
-    max_tokens_param: str | None = None
-    reasoning_effort: str | None = None
-    timeout_s: int | None = None
-    browser_model: bool = False
-    entry_max_tokens: bool = False                 # max_tokens is the entry's own
-    vision: bool = False
-
-    @property
-    def base_url(self) -> str:
-        return self.llm.base_url
-
-    @property
-    def model(self) -> str:
-        return self.llm.model
-
-    @property
-    def api_key(self) -> str:
-        return self.llm.api_key
-
-    @property
-    def options(self) -> dict:
-        """The keyword arguments for ``stream_completion`` beyond its defaults: only what
-        the entry sets (nothing without the file, so the request is the same as before);
-        ``timeout_s`` goes as ``timeout``."""
-        return {name: value for name, value in (("max_tokens", self.max_tokens),
-                                                ("temperature", self.temperature),
-                                                ("api", self.api),
-                                                ("max_tokens_param", self.max_tokens_param),
-                                                ("reasoning_effort", self.reasoning_effort),
-                                                ("timeout", None if self.timeout_s is None else float(self.timeout_s)))
-                if value is not None}
 
 
 # -- reading the file ----------------------------------------------------------------------
@@ -385,8 +279,6 @@ def parse_models(data, path: Path, *, allow_http: bool = False) -> ModelsFile:
     if problems:
         shown = problems[:20] + ([f"... and {len(problems) - 20} more"] if len(problems) > 20 else [])
         raise ConfigError(f"models file {path}: " + "; ".join(shown))
-    for role in ROLES:
-        roles.setdefault(role, roles[PLANNER])
     return ModelsFile(path=path, entries=entries, roles=roles)
 
 
@@ -442,9 +334,8 @@ def log_models(settings: WebSettings, models: ModelsFile | None) -> None:
     names = models.model_names()
     store = runtime_profiles(settings, models)
     keys = (*host_keys(settings, models), *(p.key for p in store.entries()))
-    _log.info("models file %s: analyst %s, planner %s, supervisor %s", models.path,
-              names[ANALYST], names[PLANNER], names[SUPERVISOR])
-    for name in dict.fromkeys(models.roles[role] for role in ROLES):
+    _log.info("models file %s: %s", models.path, names)
+    for name in dict.fromkeys(models.roles.values()):
         entry = models.entries[name]
         if not entry.api_key():
             _log.warning("models file entry %s: %s is not set; its roles need X-LLM-Key from the browser "
@@ -487,10 +378,10 @@ def server_model(settings: WebSettings, entry: ModelEntry | None, profile: Profi
 
 
 def file_target(llm: LLMSettings, entry: ModelEntry, default_limit: int | None) -> ModelTarget:
-    return ModelTarget(llm=llm, entry=entry.name, max_tokens=entry.max_tokens or default_limit,
+    return ModelTarget(llm=llm, title=HOST_TITLE, entry=entry.name, max_tokens=entry.max_tokens or default_limit,
                        temperature=entry.temperature, api=entry.api, max_tokens_param=entry.max_tokens_param,
                        reasoning_effort=entry.reasoning_effort, timeout_s=entry.timeout_s,
-                       entry_max_tokens=entry.max_tokens is not None, vision=entry.vision)
+                       vision=entry.vision)
 
 
 def has_entry(name: str | None, store: ModelStore, models: ModelsFile | None) -> bool:
@@ -498,10 +389,9 @@ def has_entry(name: str | None, store: ModelStore, models: ModelsFile | None) ->
 
 
 def source_role(role: str, store: ModelStore, models: ModelsFile | None) -> str:
-    inherited = INHERITS.get(role)
-    if (inherited is not None and not has_entry(store.selection.get(role), store, models)
+    if (role == LOOKER and role not in store.profiles and not has_entry(store.selection.get(role), store, models)
             and not (models and role in models.roles)):
-        return inherited
+        return PLANNER
     return role
 
 
@@ -517,7 +407,7 @@ def entry_target(name: str | None, store: ModelStore, settings: WebSettings, mod
     if name in store.library:
         profile = store.library[name]
         return ModelTarget(LLMSettings(profile.base_url, profile.model, profile.key),
-                           max_tokens=settings.llm_max_tokens, api=profile.api, vision=profile.vision)
+                           title=HOST_TITLE, max_tokens=settings.llm_max_tokens, api=profile.api, vision=profile.vision)
     return None
 
 
@@ -644,13 +534,13 @@ async def resolve(role: str, request_overrides: Mapping[str, str], *, settings: 
         if server.api_key and server.base_url:
             overrides.pop(HEADER_KEY, None)
     llm = await resolve_llm(overrides, defaults)
-    chose = any(h in overrides for h in (HEADER_BASE_URL, HEADER_MODEL))
+    llm = LLMSettings(llm.base_url, llm.model, llm.api_key)
     if not entry:
-        return ModelTarget(llm=llm, max_tokens=default_limit, browser_model=chose)
+        return ModelTarget(llm=llm, title=HOST_TITLE, max_tokens=default_limit)
     own = llm.base_url == entry.base_url and llm.model == entry.model
     if not own:
         # The browser's endpoint or model: the chat api with stream_completion's defaults.
-        return ModelTarget(llm=llm, entry=entry.name, max_tokens=default_limit, browser_model=chose)
+        return ModelTarget(llm=llm, title=HOST_TITLE, entry=entry.name, max_tokens=default_limit)
     return file_target(llm, entry, default_limit)
 
 

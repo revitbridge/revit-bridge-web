@@ -8,30 +8,17 @@
 export type DeployMode = 'local' | 'cloud'
 
 /* The model NAME of each role (no address, no key); null where none is configured. */
-export const ROLES = ['analyst', 'planner', 'supervisor'] as const
+export const ROLES = ['planner', 'looker'] as const
 export type RoleName = typeof ROLES[number]
-export const EXTRA_ROLES = ['reviewer', 'scout', 'looker'] as const
-type ExtraRole = typeof EXTRA_ROLES[number]
-export type RoleModels = Record<RoleName, string | null> & Partial<Record<'optimizer' | ExtraRole, string | null>>
-export const SELECTOR_ROLES = ['planner', 'supervisor', 'analyst', 'optimizer'] as const
-export type SelectionRole = typeof SELECTOR_ROLES[number] | ExtraRole
-export type ModelSelection = RoleModels & { optimizer: string | null }
-// Mirrors backend/harness/names.py INHERITS when a role has no selection or file mapping.
-export const INHERITS: Partial<Record<SelectionRole, RoleName>> = {
-  optimizer: 'planner', reviewer: 'planner', scout: 'analyst', looker: 'planner',
-}
+export const EXTRA_ROLES = ['looker'] as const
+export type SelectionRole = RoleName
+export type ModelSelection = Record<SelectionRole, string | null>
+export type RoleModels = ModelSelection
+export const INHERITS: Partial<Record<SelectionRole, RoleName>> = { looker: 'planner' }
 export type LibraryEntry = { name: string; model: string; source: 'file' | 'saved'; vision: boolean }
 
-/* How the chat runs a request (components/task/chatMode.ts): auto is the host's default. */
-export const CHAT_MODES = ['auto', 'single', 'roles', 'roles_analyst'] as const
-export type ChatMode = string
-export type ResolvedMode = string
-
 export interface RuntimeFeatures {
-  harness?: { profiles: { name: string; base: string; roles: string[] }[]; roles: string[] }
-  runModes?: ('confirm' | 'auto')[]
   authoring?: boolean
-  autoRun?: { max_steps: number; excluded_tools: string[] }
   mode: DeployMode
   byoModel: boolean
   serverModel: boolean
@@ -41,9 +28,6 @@ export interface RuntimeFeatures {
   modelLibrary: LibraryEntry[]
   modelSelection: ModelSelection
   modelsFile: boolean     // the host loaded a deployment models file
-  roles: boolean          // the chat runs in roles by default; false: one model loop (LLM_SINGLE_MODEL=1, or an older host)
-  chatModes: ChatMode[]   // the modes this browser may pick (none on an older host)
-  chatModeDefault: ResolvedMode | null    // what auto runs on this host (null: an older host)
 }
 
 export interface RuntimeConfig {
@@ -52,35 +36,20 @@ export interface RuntimeConfig {
   features: RuntimeFeatures
 }
 
-const NO_MODELS: ModelSelection = { analyst: null, planner: null, supervisor: null, optimizer: null }
-
-export function modelRoles(harness: RuntimeFeatures['harness']): SelectionRole[] {
-  return [...SELECTOR_ROLES, ...EXTRA_ROLES.filter(role => harness?.roles.includes(role))]
-}
-
-export function selectorRoles(harness: RuntimeFeatures['harness']): SelectionRole[] {
-  return modelRoles(harness).filter(role => Object.hasOwn(NO_MODELS, role)
-    || harness?.profiles.some(profile => profile.roles.includes(role)))
-}
+const NO_MODELS: ModelSelection = { planner: null, looker: null }
 
 const DEFAULTS: RuntimeConfig = {
   apiBase: '',
   wsBase: '',
   features: {
     mode: 'cloud', byoModel: true, serverModel: false, admin: false, maxDevices: 20, models: NO_MODELS, modelsFile: false,
-    modelLibrary: [], modelSelection: NO_MODELS, roles: false, chatModes: [], chatModeDefault: null,
+    modelLibrary: [], modelSelection: NO_MODELS,
   },
-}
-
-/* Intersect the caller's choices with the built-ins and the host's profile catalogue. */
-function readChatModes(raw: unknown, names: Set<string>): ChatMode[] {
-  if (!Array.isArray(raw)) return []
-  return [...new Set(raw.filter((mode): mode is string => names.has(mode)))]
 }
 
 /* features.models as the host wrote it: a text name per role, anything else (an older host
    without the field, a value that is not text) is no name. */
-function readRoleModels(raw: unknown, roles: SelectionRole[]): ModelSelection {
+function readRoleModels(raw: unknown, roles: readonly SelectionRole[]): ModelSelection {
   const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   const models = { ...NO_MODELS }
   for (const role of roles) {
@@ -91,17 +60,11 @@ function readRoleModels(raw: unknown, roles: SelectionRole[]): ModelSelection {
   return models
 }
 
-function readModels(raw: unknown, roles: SelectionRole[]): RoleModels {
-  const { optimizer, ...chat } = readRoleModels(raw, roles)
-  // An older host only advertises the three chat roles.
-  return raw && typeof raw === 'object' && 'optimizer' in raw ? { ...chat, optimizer } : chat
-}
-
 const fileName = /^[A-Za-z0-9_.-]{1,16}$/ // models_file.SHOWN_ENTRY_MAX
 const savedName = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/
 const hiddenSelection = /^<(?:entry #[1-9][0-9]*|missing entry)>$/
 
-function readSelection(raw: unknown, roles: SelectionRole[]): ModelSelection {
+function readSelection(raw: unknown, roles: readonly SelectionRole[]): ModelSelection {
   const selection = readRoleModels(raw, roles)
   for (const role of roles) {
     const name = selection[role]
@@ -131,7 +94,7 @@ let current: RuntimeConfig = DEFAULTS
 // A host only publishes effective names. Remember a role's default when it is visible.
 let defaults: Partial<ModelSelection> = {}
 function rememberDefaults(features: RuntimeFeatures) {
-  for (const role of selectorRoles(features.harness)) {
+  for (const role of ROLES) {
     if (!features.modelSelection[role]) defaults[role] = features.models[role] ?? null
   }
 }
@@ -153,7 +116,7 @@ export function updateModels(serverModel: boolean, models: ModelSelection, model
   modelSelection: ModelSelection, defaultsChanged = false) {
   if (defaultsChanged) defaults = {}
   else {
-    for (const role of selectorRoles(current.features.harness)) {
+    for (const role of ROLES) {
       const parent = INHERITS[role]
       if (parent && models[parent] !== current.features.models[parent]) delete defaults[role]
     }
@@ -171,33 +134,17 @@ export function parseRuntimeConfig(body: string, contentType = ''): RuntimeConfi
   }
   const data = JSON.parse(body)
   const features = { ...DEFAULTS.features, ...(data.features || {}) }
-  const names = new Set<string>(CHAT_MODES)
-  if (features.harness && typeof features.harness === 'object') {
-    const profiles = Array.isArray(features.harness.profiles) ? features.harness.profiles : []
-    const roleList = (raw: unknown): string[] => Array.isArray(raw) ? raw.filter((r): r is string => typeof r === 'string') : []
-    features.harness = { roles: roleList(features.harness.roles), profiles: profiles.flatMap(
-      (p: { name?: string; base?: string; roles?: unknown } | null) =>
-        typeof p?.name === 'string' && /^[a-z0-9_]{1,32}$/.test(p.name) && !names.has(p.name)
-        && p.base && p.base !== 'auto' && names.has(p.base)
-          ? [{ name: p.name, base: p.base, roles: roleList(p.roles) }] : []) }
-    for (const profile of features.harness.profiles) names.add(profile.name)
-  } else {
-    delete features.harness
-  }
-  const roles = modelRoles(features.harness)
+  const roles = ROLES
   return {
     apiBase: String(data.apiBase || '').replace(/\/+$/, ''),
     wsBase: String(data.wsBase || '').replace(/\/+$/, ''),
     features: {
-      ...features, mode: features.mode === 'local' ? 'local' : 'cloud',
+      byoModel: features.byoModel === true, admin: features.admin === true, maxDevices: features.maxDevices,
+      mode: features.mode === 'local' ? 'local' : 'cloud',
       serverModel: features.serverModel === true,
       authoring: features.authoring === true,
-      models: readModels(data.features?.models, roles), modelsFile: features.modelsFile === true,
+      models: readRoleModels(data.features?.models, roles), modelsFile: features.modelsFile === true,
       modelLibrary: readLibrary(features.modelLibrary), modelSelection: readSelection(features.modelSelection, roles),
-      roles: features.roles === true,
-      runModes: Array.isArray(features.runModes) && features.runModes.includes('auto') ? ['confirm', 'auto'] : ['confirm'],
-      chatModes: readChatModes(features.chatModes, names),
-      chatModeDefault: names.has(features.chatModeDefault) && features.chatModeDefault !== 'auto' ? features.chatModeDefault : null,
     },
   }
 }
@@ -218,11 +165,10 @@ export async function loadRuntimeConfig(): Promise<RuntimeConfig> {
           cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
         })
         if (live.ok) {
-          const { serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection, harness, chatModes, chatModeDefault } = parseRuntimeConfig(
+          const { serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection } = parseRuntimeConfig(
             await live.text(), live.headers.get('content-type') || '',
           ).features
-          const modes = harness || current.features.harness ? { harness, chatModes, chatModeDefault } : {}
-          current = { ...current, features: { ...current.features, serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection, ...modes } }
+          current = { ...current, features: { ...current.features, serverModel, byoModel, models, modelsFile, modelLibrary, modelSelection } }
         }
       }
     } else {

@@ -49,10 +49,10 @@ it('lists the role defaults and entries, applies a selection and restores it aft
   await open()
   expect(button.getAttribute('aria-expanded')).toBe('true')
   expect(node.querySelector('[role=dialog] h3')?.textContent).toBe('Models')
-  expect([...node.querySelectorAll('label > span')].map(s => s.textContent)).toEqual(['Planner', 'Supervisor', 'Analyst', 'Optimizer'])
+  expect([...node.querySelectorAll('label > span')].map(s => s.textContent)).toEqual(['Planner', 'Looker'])
   const pick = node.querySelector('select')!
   expect([...pick.options].map(o => o.text)).toEqual(['Default (original)', 'Draft - draft-model'])
-  expect(node.querySelectorAll('select')[1].options[0].text).toBe('Default (Not set)')
+  expect(node.querySelectorAll('select')[1].options[0].text).toBe('Default (original)')
   async function choose(value: string) {
     await act(async () => { pick.value = value; pick.dispatchEvent(new Event('change', { bubbles: true })) })
   }
@@ -88,45 +88,6 @@ it('closes on Escape, outside click and navigation to Settings', async () => {
   act(() => link.click())
   expect(manage).toHaveBeenCalledOnce()
   expect(node.querySelector('[role=dialog]')).toBeNull()
-  close()
-})
-
-const baseRoles = ['Planner', 'Supervisor', 'Analyst', 'Optimizer']
-const extraRoles = ['reviewer', 'scout', 'looker']
-it.each([
-  { advertised: extraRoles, profiles: [['looker'], ['scout']], expected: ['Scout', 'Looker'] },
-  { advertised: ['reviewer'], profiles: [extraRoles], expected: ['Reviewer'] },
-  { advertised: extraRoles, profiles: [], expected: [] },
-])('shows only roles both advertised and used by a profile: $expected', async ({ advertised, profiles, expected }) => {
-  const harness = { roles: advertised, profiles: profiles.map((roles, i) => ({ name: 'p' + i, base: 'roles_analyst', roles })) }
-  const { node, open, close } = await mount('local', [entry], { harness })
-  await open()
-  expect([...node.querySelectorAll('label > span')].map(s => s.textContent)).toEqual([...baseRoles, ...expected])
-  close()
-})
-
-it.each(extraRoles)('shows the inherited default and saves a selection for %s', async role => {
-  const parent = role === 'scout' ? 'analyst' : 'planner'
-  const harness = { roles: extraRoles, profiles: [{ name: 'all', base: 'roles_analyst', roles: extraRoles }] }
-  const models = { analyst: 'analysis-model', planner: 'planning-model' } as const
-  const { node, open, calls, close } = await mount('local', [entry], { harness, models })
-  await open()
-  const label = [...node.querySelectorAll('label')].find(l => l.querySelector('span')?.textContent?.toLowerCase() === role)!
-  const select = label.querySelector('select')!
-  expect(select.options[0].text).toBe('Default (' + models[parent] + ')')
-  expect(label.parentElement?.textContent).toContain("Uses the " + parent + "'s model")
-  expect(node.textContent).toContain("Runs only when its model can read images and the planner's cannot.")
-  calls.mockResolvedValueOnce(Response.json({ configured: true, library: [entry], saved: {},
-    models: { [parent]: { ...fallback, model: models[parent] }, [role]: { ...fallback, model: entry.model } },
-    selection: { [role]: { entry: entry.name } },
-  }))
-  await act(async () => { select.value = entry.name; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  const [url, init] = calls.mock.calls.at(-1)!
-  expect(url).toBe(endpoint + '/selection')
-  expect(init?.method).toBe('PUT')
-  expect(JSON.parse(String(init?.body))).toEqual({ role, entry: entry.name })
-  expect(select.value).toBe(entry.name)
-  expect(getConfig().features.models).toHaveProperty(role, entry.model)
   close()
 })
 

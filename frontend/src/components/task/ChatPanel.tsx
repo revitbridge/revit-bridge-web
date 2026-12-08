@@ -12,20 +12,17 @@
 import { roleLabel, uiText } from '../../utils/strings'
 import { mentionLabel } from '../hostv2/mention/model'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ChatMessage, DesignerAnswers, Question, SentMention, SelectionState, MissingTool } from '../../types/api'
+import type { DesignerAnswers, Question, SentMention, SelectionState } from '../../types/api'
 import type { FetchCandidates, Mention } from '../../types/hostv2'
 import { MentionInput } from '../hostv2/mention'
 import { TraceTimeline } from '../hostv2/trace'
 import { replyRole } from '../hostv2/trace/events'
 import Markdown from '../shared/Markdown'
-import PlanChecklist from './PlanChecklist'
-import ReviewNote from './ReviewNote'
 import Icon from '../shared/Icon'
 import ProjectContext from './ProjectContext'
 import { useContextLayout } from '../shared/usePanelLayout'
 import ToolDrawer from './ToolDrawer'
 import QuestionForm from './QuestionForm'
-import Capture from './Capture'
 import { useSessionStore } from '../../store'
 import { useSelectionState, type SelectionSupport } from './useSelectionState'
 import SelectionWatch from './SelectionWatch'
@@ -42,12 +39,7 @@ interface Props {
   compare?: boolean
   footer?: ReactNode
   stop?: ReactNode
-  onSelectionAnswer?: (askId: string, items: Mention[]) => void
   support?: SelectionSupport
-  hiddenCaptures?: string[]
-  onHide?: (id: string) => void
-  onDestination?: (destination: 'authoring' | 'remote_mcp', request: string) => void
-  onDismiss?: (index: number) => void
   renderCards?: (message: number) => ReactNode[]
   onSubmitForm?: (text: string, answers: DesignerAnswers) => void
   highlight?: number
@@ -65,12 +57,6 @@ interface Props {
   showTrace?: boolean                    // the tool activity above each reply (the bridge side)
   fetchCandidates?: FetchCandidates      // the picker's candidates (default: GET /api/v1/bridge/mentions)
   controls?: ReactNode
-}
-
-function ToolQuestion({ form, choose }: { form: MissingTool; choose: (action: keyof MissingTool['choices']) => void }) {
-  return <fieldset className="inline-form"><legend>{form.question}</legend>
-    {(['authoring', 'remote_mcp', 'dismiss'] as const).map(key => <button key={key} type="button"
-      className={key === 'authoring' ? 'btn-primary' : 'btn-ghost'} onClick={() => choose(key)}>{form.choices[key]}</button>)}</fieldset>
 }
 
 function omissionReason(reason: string) {
@@ -99,23 +85,9 @@ function SentMentions({ mentions }: { mentions: SentMention[] }) {
   )
 }
 
-function ReplyText({ message, cards }: { message: ChatMessage; cards?: ReactNode[] }) {
-  const returned = message.reviewReturn
-  if (returned) {
-    return <>
-      <div className="markdown-body"><Markdown>{message.content.slice(0, returned.textOffset)}</Markdown></div>
-      {cards?.slice(0, returned.cardsBefore)}
-      <ReviewNote kind="returned" text={returned.note} />
-      <div className="markdown-body"><Markdown>{message.content.slice(returned.textOffset)}</Markdown></div>
-    </>
-  }
-  const placeholder = message.form || message.plan || message.missingTool || message.images?.length ? '' : '...'
-  return <div className="markdown-body"><Markdown>{message.content || placeholder}</Markdown></div>
-}
-
 export default function ChatPanel({ initialInput = '', title, transcript, questionMessage, questions = [], onSend, onAnswer, onReset, disabled, placeholder, hint, sketching,
   context, compare = false, footer, stop, showTrace, fetchCandidates = fetchFromHost, controls, renderCards, onSubmitForm, highlight,
-  onSelectionAnswer, hiddenCaptures = [], onHide, support = 'offline', onDestination, onDismiss }: Props) {
+  support = 'offline' }: Props) {
   const layout = useContextLayout(compare)
   const [input, setInput] = useState(initialInput)
   const [mentions, setMentions] = useState<Mention[]>([])
@@ -124,17 +96,12 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
   const [notice, setNotice] = useState('')
   const [composerSession, setComposerSession] = useState(0)
   const device = useSessionStore(s => s.deviceId)
-  const asking = transcript.messages.findLast(m => m.form?.selection && !m.answered)?.form
-  const [finishedWatch, setFinishedWatch] = useState<string>()
-  const reading = useSelectionState(device, support,
-    !onSend || !!disabled || transcript.streaming || (!!asking && finishedWatch !== asking.ask_id), transcript.selectionRevision)
+  const reading = useSelectionState(device, support, !onSend || !!disabled || transcript.streaming, transcript.selectionRevision)
   const selected = reading?.value
   const [removed, setRemoved] = useState('')
   const identity = JSON.stringify([device, selected?.document_id, selected?.stamp])
   const attachSelection = selected && selected.count > 0 && !selected.assistant_set && removed !== identity
   const current = attachSelection ? { count: selected.count, stamp: selected.stamp, document_id: selected.document_id } : undefined
-  const retained = transcript.messages.flatMap(m => m.images ?? []).slice(-32)
-  const recent = retained.slice(-2)
   const scroll = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -205,7 +172,7 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
             {role && <div className="message-role"><Icon name="mark" /><span data-role={role}>{roleLabel(role)}</span></div>}
             <div className={`chat-bubble ${m.role}`}>
               {m.role === 'assistant'
-                ? <ReplyText message={m} cards={cards} />
+                ? <div className="markdown-body"><Markdown>{m.content}</Markdown></div>
                 : m.content}
               {m.role === 'user' && m.mentions && m.mentions.length > 0 && <SentMentions mentions={m.mentions} />}
               {m.role === 'user' && m.sketch && <div className="chat-sketch">
@@ -218,20 +185,10 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
                   : uiText("Read: ")}{evt.read.name}</summary>
                 <pre>{JSON.stringify(evt.read.result, null, 2)}</pre>
               </details>)}
-              {m.images?.map(img => <Capture key={img.capture_id} image={img} hidden={hiddenCaptures.includes(img.capture_id)}
-                expired={!retained.includes(img)} older={!recent.includes(img)} toggle={() => onHide?.(img.capture_id)} />)}
-              {m.missingTool && <ToolQuestion form={m.missingTool} choose={action => {
-                if (action !== 'dismiss') onDestination?.(action, m.missingTool!.request)
-                onDismiss?.(i)
-              }} />}
               {m.currentSelection !== undefined && <span className="chat-mention">{uiText('Current selection')} · {m.currentSelection}</span>}
               {Object.entries(m.selectionOmissions ?? {}).map(([reason, count]) =>
                 <p key={reason} role="status">{uiText("{0} selected elements left out: {1}", count, omissionReason(reason))}</p>)}
-              {m.imageNotice && <p role="status">{m.imageNotice === 'vision_unavailable'
-                ? uiText("Image input is disabled for this planner. Your text was sent.")
-                : uiText('Capture context is disabled')}</p>}
-              {m.plan && <PlanChecklist plan={m.plan} results={m.stepResults} />}
-              {cards?.slice(m.reviewReturn?.cardsBefore ?? 0)}
+              {cards}
               {i === questionMessage && !m.form && questions.length > 0 && onAnswer && (
                 <div className="question-list">
                   {questions.map(q => {
@@ -257,10 +214,7 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
                   })}
                 </div>
               )}
-              {m.form?.selection ? (!m.answered && <SelectionWatch key={m.form.ask_id} sessionId={transcript.sessionId}
-                askId={m.form.ask_id} question={m.form.selection} onStart={() => setFinishedWatch(undefined)} onFinish={() => setFinishedWatch(m.form!.ask_id)} disabled={disabled} legacy={support === 'legacy'}
-                onPick={items => onSelectionAnswer?.(m.form!.ask_id, items)} />)
-                : m.form && onSubmitForm && <QuestionForm key={m.form.ask_id} form={m.form} answered={m.answered}
+              {m.form && onSubmitForm && <QuestionForm key={m.form.ask_id} form={m.form} answered={m.answered}
                   disabled={disabled} onAnswer={onSubmitForm} />}
             </div>
           </Fragment>
@@ -292,7 +246,7 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
             placeholder={placeholder} invalid={unavailableInInput(transcript.messages, mentions)} />
           <div className="chat-buttons">
             <div className="composer-modes">{controls}</div>
-            {!asking && (support === 'legacy' || reading?.legacy) && <SelectionWatch legacy key={composerSession} sessionId={transcript.sessionId} disabled={disabled} onPick={items => {
+            {(support === 'legacy' || reading?.legacy) && <SelectionWatch key={composerSession} disabled={disabled} onPick={items => {
               const problem = tooManyPicks([...mentions, ...items])
               if (problem) { setNotice(problem); return }
               setInput(text => [text.trimEnd(), ...items.map(mentionLabel)].filter(Boolean).join(' ') + ' ')
@@ -300,7 +254,7 @@ export default function ChatPanel({ initialInput = '', title, transcript, questi
               setNotice('')
             }} />}
             <div className="composer-actions">
-              {sketching && !asking && <button type="button" className="sketch-open" disabled={disabled || transcript.streaming}
+              {sketching && <button type="button" className="sketch-open" disabled={disabled || transcript.streaming}
                 onClick={() => setSketchOpen(true)}>{sketch ? uiText("Redo sketch") : uiText("Sketch on view")}</button>}
               {showTrace && <ToolDrawer onExample={text => { setInput(text); setMentions([]); setNotice('') }} />}
               <button className="btn-primary" onClick={() => send(input, mentions)} disabled={disabled || !input.trim()}><Icon name="send" />{transcript.streaming ? uiText("Working...") : uiText("Send")}</button>{stop}

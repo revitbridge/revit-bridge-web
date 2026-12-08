@@ -6,6 +6,15 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
+### Breaking
+
+- Chat now uses an in-process revit-harness service per device. The host chat engine, chat modes, profile and reviewer settings, role handoffs, multi-step plans, saved workflow UI and APIs, automatic execution and host benchmark were removed. Existing workflow files stay on disk.
+- `POST /api/chat` accepts message, session_id, answers, mentions, sketch and current_selection. The old execution, mode, run, selection_answer, hidden_captures and bridge fields now return 422. The baseline comparison, model-requested selection, host view functions as model tools, missing-tool choices and capture deletion endpoint were removed.
+- Confirm and Decline now post to `/api/chat/{session_id}/approval`. Execution and the report arrive on that SSE stream. Turns keep the session response header and end with a single done event. Attachment and view metadata use context and look events.
+- Cloud chat requires a selected device. Model settings expose planner and looker. Runtime configuration drops chatModes, chatModeDefault, runModes, autoRun, roles and harness. Workbench spec and tool routes operate independently of chat threads.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

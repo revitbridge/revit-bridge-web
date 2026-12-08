@@ -31,7 +31,7 @@ def card(name):
 
 
 def check(page):
-    confirms, runs, messages, errors = [], [], [], []
+    decisions, messages, errors = [], [], []
     reject_first_answer = True
     page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -54,24 +54,22 @@ def check(page):
                 reply = 'data: "Understood."\n\n'
             elif message == "Revise":
                 reply = card("Revised wall")
-            elif body.get("execution"):
-                reply = 'data: "Done."\n\n'
+            elif message == "Agree":
+                reply = 'data: "Please confirm the card."\n\n'
             else:
                 reply = card("Original wall")
             route.fulfill(content_type="text/event-stream", headers={"X-Session-Id": "browser-test"},
                           body=reply + "event: done\ndata: [DONE]\n\n")
-        elif path.endswith("/spec/confirm"):
-            confirms.append(route.request.post_data_json)
-            route.fulfill(json={"token": f"once-{len(confirms)}", "spec_hash": "hash",
-                                "expires_at": "2026-11-25", "card": "ready"})
-        elif path.endswith("/create_wall/run"):
-            runs.append(route.request.post_data_json)
-            if len(runs) == 1:
-                route.fulfill(json={"success": False, "error": "confirmation_invalid", "reason": "expired"})
-            else:
-                route.fulfill(json={"success": True, "tool": "create_wall", "evidence_id": "example"})
+        elif path == "/api/chat/browser-test/approval":
+            decision = route.request.post_data_json
+            decisions.append(decision)
+            reply = event("execution", {"success": True, "tool": "create_wall", "evidence_id": "example"})
+            route.fulfill(content_type="text/event-stream", headers={"X-Session-Id": "browser-test"},
+                          body=reply + 'data: "Done."\n\nevent: done\ndata: [DONE]\n\n')
         elif path.endswith("/snapshot"):
             route.fulfill(status=503, json={"error": "revit_unreachable"})
+        elif path.endswith(("/tools", "/host-functions")):
+            route.fulfill(json=[])
         elif path.startswith("/api/"):
             route.fulfill(json={})
         else:
@@ -82,8 +80,8 @@ def check(page):
                 route.abort()
 
     page.route("**/*", route_request)
+    page.add_init_script("localStorage.setItem('rb_language', 'en')")
     page.goto("https://inline.test/")
-    page.get_by_role("button", name="Task", exact=True).click()
 
     def say(text):
         box = page.get_by_role("combobox", name="Message")
@@ -92,13 +90,13 @@ def check(page):
 
     say("Ask")
     form = page.locator(".chat-bubble.assistant form").last
-    submit = form.get_by_role("button", name="继续")
+    submit = form.get_by_role("button", name="Continue")
     expect(submit).to_be_disabled()
     form.get_by_role("radio", name="L1").focus()
     page.keyboard.press("Space")
     expect(submit).to_be_disabled()
     form.get_by_role("checkbox", name="L2").check()
-    form.get_by_role("checkbox", name="其他").check()
+    form.get_by_role("checkbox", name="Other").check()
     expect(submit).to_be_disabled()
     form.get_by_role("textbox").fill("Mezzanine")
     submit.focus()
@@ -106,28 +104,26 @@ def check(page):
     expect(page.get_by_text("Select the device and try again", exact=False)).to_be_visible()
     expect(submit).to_be_enabled()
     submit.click()
-    active = page.locator('.chat-bubble [data-active-card="true"]')
+    active = page.locator('.spec-card').last
     expect(active).to_contain_text("Original wall")
     assert messages[-1]["answers"] == {"ask_id": "ask", "items": [
         {"id": "base", **OPTIONS[0]}, {"id": "levels", **OPTIONS[1]},
         {"id": "levels", "label": "Mezzanine", "value": "Mezzanine"}]}
     assert "1. Base level?" in messages[-1]["message"]
     say("Revise")
-    expect(page.get_by_text("已被新卡替换", exact=True)).to_have_count(1)
     expect(active).to_contain_text("Revised wall")
-    say("同意")
-    expect(page.get_by_text("卡片在我上一条提交它的回复里。", exact=False)).to_be_visible()
-    assert not runs and not confirms
-    active.get_by_role("button", name="确认并执行").click()
-    expect(active).to_contain_text("expired")
-    active.get_by_role("button", name="重试执行").click()
-    expect(active).to_contain_text("已执行")
-    assert [r["token"] for r in runs] == ["once-1", "once-2"]
-    assert len(confirms) == 2
+    expect(page.get_by_role("button", name="Confirm", exact=True)).to_have_count(1)
+    say("Agree")
+    expect(page.get_by_text("Please confirm the card.", exact=True)).to_be_visible()
+    assert not decisions
+    active.get_by_role("button", name="Confirm", exact=True).click()
+    expect(page.get_by_text("Done.", exact=True)).to_be_visible()
+    expect(page.get_by_text("example", exact=True)).to_be_visible()
+    assert decisions == [{"decision": "approve"}]
     say("Ask again")
-    expect(form.get_by_role("button", name="继续")).to_be_visible()
+    expect(form.get_by_role("button", name="Continue")).to_be_visible()
     say("Evening")
-    expect(form).to_contain_text("已用文字回答")
+    expect(form.locator("..")).to_contain_text("Answered in chat")
     assert "answers" not in messages[-1]
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     for node in page.locator(".chat-scroll, .spec-card, .inline-form").all():
@@ -139,8 +135,8 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         for width in (360, 1100):
-            context = browser.new_context(locale="zh-CN", viewport={"width": width, "height": 800})
+            context = browser.new_context(locale="en-US", viewport={"width": width, "height": 800})
             check(context.new_page())
             context.close()
-            print(f"Inline forms, card replacement, retry and keyboard checks passed at {width}px.")
+            print(f"Inline forms, card replacement, approval and keyboard checks passed at {width}px.")
         browser.close()

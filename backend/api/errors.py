@@ -15,6 +15,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from revit_harness.errors import ApiError as HarnessError
+
 from backend.language import prefers_chinese
 
 BRIDGE_PREFIX = "/api/v1/bridge"
@@ -91,16 +93,8 @@ _SELECTION_MESSAGES = {
 }
 
 
-class ApiError(Exception):
-    """Raise anywhere under a route; the handler turns it into the JSON response."""
-
-    def __init__(self, status: int, error: str, message: str | None = None, **extra):
-        super().__init__(message or error)
-        self.status = status
-        self.payload: dict = {"error": error}
-        if message is not None:
-            self.payload["message"] = message
-        self.payload.update(extra)
+class ApiError(HarnessError):
+    """Bridge error rendered as a JSON response by this host."""
 
 
 def device_store_unavailable() -> ApiError:
@@ -128,15 +122,8 @@ def install(app: FastAPI) -> None:
     async def _invalid_args(request: Request, exc: RequestValidationError) -> JSONResponse:
         """A body or query that does not fit a bridge route: the MCP tools call it
         invalid_args. Every other route keeps FastAPI's ``{detail: [...]}``."""
-        if request.url.path == "/api/chat" and isinstance(exc.body, dict) and (
-                "capture" in exc.body or "hidden_captures" in exc.body or "sketch" in exc.body):
+        if request.url.path == "/api/chat" or request.url.path.startswith("/api/chat/"):
             return JSONResponse(status_code=422, content={"error": "invalid_args"})
-        if request.url.path == "/api/chat":
-            for error in exc.errors():
-                if error["type"] == "string_unicode" and tuple(error["loc"]) == ("body", "message"):
-                    # The default 422 echoes the rejected string, which cannot be encoded as UTF-8.
-                    detail = {k: error[k] for k in ("type", "loc", "msg")}
-                    return JSONResponse(status_code=422, content={"detail": [detail]})
         if request.url.path == "/api/v1/settings/models" or request.url.path.startswith("/api/v1/settings/models/"):
             from backend.config import get_settings
             settings = get_settings()

@@ -258,7 +258,8 @@ def test_confirm_is_rate_limited_per_address(make_client, env, tmp_path):
     pending = tmp_path / "data" / "evidence" / "pending"
     assert len(list(pending.glob("*.json"))) == 3
     # The chat limiter is a separate table: a chat call is still admitted.
-    assert client.post("/api/chat", json={"message": "hi"},
+    from tests.chat_helpers import post_chat
+    assert post_chat(client, json={"message": "hi"},
                        headers={"X-LLM-Base-Url": "https://api.example/v1", "X-LLM-Model": "m"}).status_code == 400
 
 

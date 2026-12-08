@@ -1,64 +1,4 @@
-"""Revit routes - the v1 contract, every one a thin wrapper over ``revit_bridge``.
-
-Prefix ``/api/v1/bridge``. Two transports to Revit:
-
-- TCP: the add-in listens locally (``REVIT_BRIDGE_HOST:PORT``), used when no
-  ``X-Device-Id`` header is sent, and always on a local host;
-- WebSocket relay (``DEPLOY_MODE=cloud`` only): a paired add-in connected to
-  ``/ws/{device_id}``; the browser selects it with ``X-Device-Id`` +
-  ``X-Device-Key`` (see ``backend.api.devices``).
-
-``router`` holds the routes of both modes. ``relay_router`` (the add-in socket and
-the device routes) is mounted on a cloud host only; a local host mounts
-``cloud_only_router`` instead, which answers those paths 404 ``cloud_mode_only``.
-On a local host the device headers are not read and the admin checks pass
-without a password.
-
-The flow a page walks is the package's: ``take_snapshot`` -> ``missing_params``
-/ ``reconcile`` -> ``validate_spec`` + ``Gate.issue`` (the token stays in the
-browser) -> ``run_pack`` / ``run_code`` (sandbox, preconditions, validator,
-evidence ledger, all inside the package) -> ``Ledger.recent`` / ``revalidate``.
-``ToolStore`` (built-in packs from the wheel plus the user packs in the
-package's user capabilities directory) serves the pack routes, read from disk on
-every call: a pack another process (the package's MCP server) writes there is
-listed on the next request.
-
-The chat's picker: ``GET /mentions`` lists what the designer can pick after
-``@level``, ``@type`` or ``@link`` (the package's ``mention_candidates``).
-``/spec/reconcile`` and ``/spec/confirm`` take the chat's ``session_id`` and
-refuse a parameter bound to a pick the package did not verify in that session for
-the device the request drives (``unknown_mention``, see ``backend.mention_check``);
-``/spec/confirm`` also reads the bound picks again from the open model.
-
-The workbench's routes: ``POST /check`` (``checking.check_code``: compile, never
-run) and ``POST /dry-run`` (``dry_run.dry_run_code``: run and always roll back,
-no token - the package's rule), each taking either ``code`` (a snippet) or
-``pack`` + ``values`` (a draft pack whose template the package fills, see
-``render_draft``); ``POST /choices`` (the real options of one ``choices_from``,
-from the code ``get_tool_choices`` uses); ``GET /tools/{name}/export`` (the
-pack file as stored) and ``POST /tools/import`` (a pack file, validated as the
-package validates a pack file). On a cloud host ``/check`` and ``/dry-run``
-share ``/spec/confirm``'s rate limit.
-
-Built-in packs are read-only: a name whose pack ships in the wheel and has no
-file of that name in the user directory is never updated, hidden, replaced by a
-solidified pack or by an import (409 ``builtin_read_only``). A user file of a
-built-in's name is the designer's own: it can be updated, replaced (import with
-``overwrite=true``, solidify) and deleted, and deleting it shows the wheel's pack
-again. Every tool name that comes from a request is checked before it reaches
-the file system (``require_tool_name``).
-
-Status codes: a request the route refuses as such is 400 (``confirmation_required``,
-``invalid_category``, ``unknown_kind``, ``blocked``, ``no_validator``), a body that
-parsed but is not valid is 422 (``invalid_args``, ``invalid_spec``, ``invalid_snapshot``,
-``invalid_pack``, ``invalid_tool_name``), something that does not exist is 404, a change
-that would overwrite what is there is 409 (``builtin_read_only``, ``pack_exists``), a Revit that cannot be
-reached *before* the run is 503 (a transport failure *during* the run is the
-package's ``success: false`` without consuming the token), and a refusal by the
-gate, a failed precondition or a failed validation is 200 with ``success: false``
-- the same payloads the MCP tools return. Error bodies are ``{error, message?, ...}``
-(see ``backend.api.errors``).
-"""
+"""Device-scoped bridge API, pairing relay and tool workbench."""
 from __future__ import annotations
 
 import asyncio
@@ -68,11 +8,10 @@ import os
 import re
 import tempfile
 import time
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from fastapi import APIRouter, Depends, Header, Query, Request, WebSocket, WebSocketDisconnect
@@ -94,14 +33,14 @@ from revit_bridge.evidence.ledger import Ledger
 from revit_bridge.execution import ExecutionResult, revalidate, run_code, run_pack
 from revit_bridge import sketch
 from revit_bridge.mention_model import element_preview
-from revit_bridge.mentions import MAX_MENTIONS, mention_candidates, resolve_mentions
+from revit_bridge.mentions import mention_candidates
 from revit_bridge.revit import RevitClientPool, RevitSettings, sandbox
 from revit_bridge.revit.probe import check_connection
 from revit_bridge.snapshot import RevitQueryExecutor
 from revit_bridge.snapshot.project import ProjectSnapshot, take_snapshot, validate_categories
 from revit_bridge.snapshot.query import RevitQueryError, run_query
-from revit_bridge.spec.gate import Gate, GateError, confirmation_invalid, confirmation_required
-from revit_bridge.spec.models import TaskSpec, projection_hash
+from revit_bridge.spec.gate import Gate, confirmation_required
+from revit_bridge.spec.models import TaskSpec
 from revit_bridge.spec.rules import missing_params, reconcile, validate_spec
 
 from backend import selection
@@ -109,13 +48,9 @@ from backend.api import devices as devices_api
 from backend.api.errors import ApiError, admin_responses, responses, revit_unreachable
 from backend.language import prefers_chinese
 from backend.config import get_settings
-from backend.mention_check import bound_picks, changed_pick, mention_errors, mention_evidence
 from backend.ratelimit import client_key, confirm_limiter, handshake_failures
 from backend.relay import WebSocketRevitClient, get_relay
-from backend.session import get_session_store
 from backend.sketches import MAX_STROKE_POINTS, SketchCapture, get_sketch_store
-from backend.plans import Plan
-from backend.questions import Identifier, SelectionOptions
 
 _log = logging.getLogger("backend.bridge")
 
@@ -227,7 +162,10 @@ def reset_bridge_state() -> None:
 async def get_revit_client():
     """The selected device's relay client, or the local TCP client (503 when neither answers).
     A local host only ever uses the local TCP client."""
-    device_id = request_device()
+    return await client_for_device(request_device())
+
+
+async def client_for_device(device_id: str | None):
     if device_id:
         relay = get_relay()
         if not relay.get_connection(device_id):
@@ -387,7 +325,7 @@ async def snapshot_now(client, categories: list[str] | None = None) -> ProjectSn
         raise ApiError(500, "snapshot_failed", f"{type(exc).__name__}: {exc}") from None
 
 
-def _execution_payload(result: ExecutionResult) -> dict:
+def execution_payload(result: ExecutionResult) -> dict:
     """The MCP reply shape: a refusal payload as is, otherwise the ExecutionResult fields."""
     if result.refusal is not None:
         return result.refusal
@@ -418,22 +356,14 @@ class MissingParamsRequest(BaseModel):
     language: str = "zh"
 
 
-SESSION_ID_DOC = ("The chat session the spec comes from (the X-Session-Id of /api/chat): a parameter "
-                  "bound to a pick (evidence mention:<kind>#<id>) must be one the designer made and the "
-                  "package verified in that session. Without it no such binding is accepted.")
-
-
 class ReconcileRequest(BaseModel):
     spec: dict
     snapshot: dict | None = None
-    session_id: str | None = Field(default=None, max_length=64, description=SESSION_ID_DOC)
 
 
 class ConfirmRequest(BaseModel):
     spec: dict
-    selection_reference: selection.SelectionState | None = Field(default=None, description="Observed selection identity on this chat card")
     confirmed_by: str = "designer"
-    session_id: str | None = Field(default=None, max_length=64, description=SESSION_ID_DOC)
 
 
 class RunToolRequest(BaseModel):
@@ -572,14 +502,19 @@ def _invalid_pack(exc: ValueError) -> ApiError:
 
 @router.get("/host-functions", responses=responses(403, 422))
 def host_functions() -> list[dict]:
-    """Native view functions available to the planner."""
+    """Native view functions available in the host catalog."""
     return list_host_functions()
 
 
-class WatchRequest(SelectionOptions):
+Identifier = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class WatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["single", "multiple", "box"]
+    category: str | None = Field(default=None, max_length=100, pattern=r"^OST_[A-Za-z0-9_]+$")
     session_id: Identifier
     watch_id: Identifier
-    ask_id: Identifier | None = None
     prompt: str | None = Field(default=None, max_length=500)
     timeout_s: float = Field(default=120, gt=0, le=120)
 
@@ -623,16 +558,8 @@ async def watch_selection(req: WatchRequest, request: Request):
         raise ApiError(409, "selection_busy")
     if scope in watches:
         raise ApiError(409, "watch_in_progress", "A selection watch is already running on this device.")
-    session = get_session_store().get(req.session_id)
-    if req.ask_id:
-        pending = session.pending_form if session else None
-        if not pending or pending.get("ask_id") != req.ask_id or pending.get("scope") != scope or "selection" not in pending:
-            raise ApiError(409, "selection_question_changed")
-        question = pending["selection"]
-        req.mode, req.category, req.prompt = question["mode"], question.get("category"), question["prompt"]
     device = device_selection()
     generation = device.generation
-    previous = session.assistant_selections.get(scope) if session else None
 
     async def observe():
         client = await get_revit_client()
@@ -653,12 +580,7 @@ async def watch_selection(req: WatchRequest, request: Request):
             device.last_read = 0.0
             if generation != device.generation:
                 raise ApiError(409, "selection_changed", "The assistant changed the selection. Select again.")
-        if session and "items" in result:
-            current = session.assistant_selections.get(scope)
-            if current is not None and current is not previous:
-                raise ApiError(409, "selection_changed", "The assistant changed the selection. Select again.")
             device.assistant = False
-            session.assistant_selections.pop(scope, None)
         return result
     except OSError as exc:
         raise revit_unreachable(exc) from None
@@ -1127,9 +1049,7 @@ async def tool_missing_params(name: str, req: MissingParamsRequest, request: Req
 async def run_tool(name: str, req: RunToolRequest):
     """``run_pack``: the confirmed pack under its token - health, render, sandbox, preconditions,
     validator, evidence, all in the package. An unknown pack is 404 and a missing token
-    400 ``confirmation_required`` before anything else is looked at. With a claimed plan
-    token, execution failures including ``unknown_tool`` and ``revit_unreachable`` return
-    HTTP 200 with ``success: false`` so the supervisor can handle the step's receipt."""
+    400 ``confirmation_required`` before execution."""
     return await execute_pack(name, req, ToolStore())
 
 
@@ -1159,137 +1079,18 @@ async def execute_pack(name, req, store):
     if not req.token.strip() and store.load(name) is None:
         raise unknown_tool(name)
     token = _require_token(req.token)
-    token_digest = Plan.fingerprint(token)
-    projection = {"kind": "run_tool", "tool": name, "params": req.params}
-    scope = current_scope()
-    try:
-        plan = get_session_store().claim_plan_token(token_digest, projection_hash(projection), scope)
-    except GateError as exc:
-        return confirmation_invalid(exc)
-    try:
-        if store.load(name) is None:
-            raise unknown_tool(name)
-        client = await get_revit_client()
-        result = await run_pack_on_device(store=store, gate=get_gate(), ledger=get_ledger(), client=client,
-                                name=name, params=req.params, token=token, host=HOST, scope=scope)
-        payload = _execution_payload(result)
-        if plan:
-            if payload.get("error") in ("confirmation_required", "confirmation_invalid"):
-                plan.confirmed = False
-                plan.token_digest = None
-            else:
-                plan.receipt = payload
-        return payload
-    except ApiError as exc:
-        if plan:
-            plan.receipt = {"success": False, **exc.payload}
-            return plan.receipt
-        raise
-    except Exception:
-        if not plan:
-            raise
-        _log.exception("The confirmed plan execution did not return its result")
-        plan.receipt = {"success": False, "error": "execution_failed",
-                        "message": "The host could not determine the execution outcome. Check the model before retrying."}
-        return plan.receipt
-    finally:
-        if plan:
-            # The package leaves a token unused on preflight failures. A plan's
-            # confirmation covers exactly one attempt, even across a host restart.
-            try:
-                await run_in_threadpool(get_gate().consume, token, projection, scope)
-            except GateError:
-                pass  # already spent by run_pack, or expired
-            finally:
-                plan.running = False
-
-
-# -- specs ---------------------------------------------------------------------
-
-def picks_session(session_id: str | None):
-    """The chat session ``session_id``; None without one, or for one that is not (or no longer) there."""
-    return get_session_store().get(session_id) if session_id else None
-
-
-def session_picks(session_id: str | None) -> dict[str, dict]:
-    """The picks verified in the chat session ``session_id`` for the device this request drives:
-    none without a session, or for one that is not (or no longer) there."""
-    session = picks_session(session_id)
-    return session.picks_for(current_scope()) if session is not None else {}
-
-
-# Seconds /spec/confirm waits for the open model to read a spec's picks again.
-PICK_RECHECK_TIMEOUT = 15.0
-
-
-async def recheck_picks(spec: TaskSpec, session_id: str | None) -> list:
-    """The spec's picks read again from the open model before a token is issued (bounded batches
-    under a shared deadline): ``unknown_mention`` for one that is gone or reads under another
-    name now. Changed elements must be selected again. Renamed non-elements take their new names. No pick bound:
-    nothing is asked. No Revit: 503 ``revit_unreachable``; an add-in that could not say: 503
-    ``revit_error``; no answer within ``PICK_RECHECK_TIMEOUT`` seconds: 504 ``revit_timeout``."""
-    session = picks_session(session_id)
-    scope = current_scope()
-    bound = bound_picks(spec, session.picks_for(scope)) if session is not None else []
-    if not bound:
-        return []
-    wanted = list({(item["kind"], item["id"]): {"kind": item["kind"], "id": item["id"]}
-                   for _, item in bound}.values())
-
-    async def resolve() -> dict:
-        executor = RevitQueryExecutor(await get_revit_client())
-        fresh = {}
-        # A spec may bind picks accumulated across several chat messages.
-        for start in range(0, len(wanted), MAX_MENTIONS):
-            page = await resolve_mentions(executor, wanted[start:start + MAX_MENTIONS])
-            fresh.update((mention_evidence(item["kind"], item["id"]), item) for item in page["resolved"])
-        return fresh
-
-    try:
-        fresh = await asyncio.wait_for(resolve(), PICK_RECHECK_TIMEOUT)
-    except TimeoutError:                       # before OSError: TimeoutError is one
-        raise ApiError(504, "revit_timeout",
-                       f"Revit did not read the picks again within {PICK_RECHECK_TIMEOUT:g}s") from None
-    except OSError as exc:
-        raise revit_unreachable(exc) from None
-    except RevitQueryError as exc:
-        raise ApiError(503, "revit_error", f"The picks could not be read again: {exc}") from None
-    current = session.picks_for(scope)
-    errors = []
-    for binding, selected in bound:
-        key = mention_evidence(selected["kind"], selected["id"])
-        # A concurrent confirmation or a new selection may have replaced this record
-        # during the Revit read. Only update the record that we actually checked.
-        still_selected = current.get(key) is selected
-        now = fresh.get(key) if still_selected else None
-        error = changed_pick(binding, selected, now)
-        if error:
-            errors.append(error)
-        if still_selected:
-            if now is None or (error and selected["kind"] == "element"):
-                session.forget_picks(scope, [selected])
-            elif selected["kind"] != "element":
-                session.remember_picks(scope, [now])
-    return errors
-
-
-def refuse_unknown_mentions(spec: TaskSpec, pack, session_id: str | None) -> None:
-    """422 ``invalid_spec`` with the ``unknown_mention`` errors (``backend.mention_check``)."""
-    refused = mention_errors(spec, pack, session_picks(session_id))
-    if refused:
-        raise ApiError(422, "invalid_spec", "; ".join(e.message for e in refused),
-                       errors=[e.model_dump() for e in refused])
+    if store.load(name) is None:
+        raise unknown_tool(name)
+    result = await run_pack_on_device(store=store, gate=get_gate(), ledger=get_ledger(), client=await get_revit_client(),
+                                      name=name, params=req.params, token=token, host=HOST, scope=current_scope())
+    return execution_payload(result)
 
 
 @router.post("/spec/reconcile", responses=responses(403, 422, 500, 503))
 async def reconcile_spec(req: ReconcileRequest):
-    """``reconcile``: the draft TaskSpec against the snapshot (given, or taken now). A
-    parameter bound to a pick (evidence ``mention:<kind>#<id>``) that is not one verified in
-    the chat session ``session_id`` for this device, or not bound as that pick is, is 422
-    ``invalid_spec`` with ``errors`` of code ``unknown_mention``, before Revit is asked."""
+    """Reconcile a workbench draft with a supplied or live snapshot."""
     draft = parse_spec(req.spec)
     pack = pack_for(draft, ToolStore())          # a bad tool name is refused before Revit is asked
-    refuse_unknown_mentions(draft, pack, req.session_id)
     snapshot = parse_snapshot(req.snapshot)
     if snapshot is None:
         snapshot = await snapshot_now(await get_revit_client())
@@ -1299,74 +1100,18 @@ async def reconcile_spec(req: ReconcileRequest):
 @router.post("/spec/confirm", dependencies=[Depends(bridge_write_rate_limit)],
              responses=responses(403, 409, 422, 429, 503, 504))
 async def confirm_spec(req: ConfirmRequest):
-    """``validate_spec`` + ``Gate.issue(channel="host_ui")``: the designer confirmed the card.
-    Returns ``{token, spec_hash, expires_at, card}``; an invalid spec is 422 ``{errors}`` -
-    a parameter bound to a pick that is not one verified in the chat session ``session_id``
-    for this device (or not bound as that pick is) among them, code ``unknown_mention``. A
-    spec that binds picks has them read again from the open model first (``recheck_picks``):
-    one gone, renamed, or changed in element category, family or type name since selection is ``unknown_mention`` too; no Revit to ask is 503
-    ``revit_unreachable`` (503 ``revit_error``, 504 ``revit_timeout``). A spec without picks
-    needs no Revit here unless it uses a selection reference. The host checks its document and stamp
-    before issuing a token and returns 409 selection_changed if they differ. The token belongs to the browser session and never enters the model
-    context."""
-    if req.confirmed_by.strip().casefold() == "designer:auto-run":
-        raise ApiError(422, "invalid_confirmer", "This identity belongs to automatic execution.")
-    return await issue_spec(req, ToolStore())
-
-
-async def issue_spec(req, store):
+    """Validate a workbench spec and issue its single-use, scoped confirmation."""
+    store = ToolStore()
     try:
         spec = TaskSpec.model_validate(req.spec)
     except ValidationError as exc:
         raise ApiError(422, "invalid_spec", errors=[{"code": "invalid_spec", "param": None, "message": str(exc)}]) from None
     pack = pack_for(spec, store)
-    errors = validate_spec(spec, pack) + mention_errors(spec, pack, session_picks(req.session_id))
+    errors = validate_spec(spec, pack)
     if errors:
         raise ApiError(422, "invalid_spec", errors=[e.model_dump() for e in errors])
-    changed = await recheck_picks(spec, req.session_id)
-    if changed:
-        raise ApiError(422, "invalid_spec", errors=[e.model_dump() for e in changed])
-    refuse_unknown_mentions(spec, pack, req.session_id)
-    session = picks_session(req.session_id)
-    guard = session.card_selection if session and selection.uses_current_selection(spec, pack) else None
-    if req.selection_reference and (not guard or not req.selection_reference.matches(guard[1])):
-        raise ApiError(409, "selection_changed")
-    if guard:
-        scope, reference = guard
-        if scope != current_scope():
-            raise ApiError(409, "selection_changed")
-        owner = device_selection()
-        latest = await owner.verify(await get_revit_client(), reference)
-        if session.card_selection is not guard or not owner.designer(latest):
-            raise ApiError(409, "selection_changed")
-    plan = session.plan if session else None
-    proposal = plan.proposed if plan else None
-    given = spec.model_dump(mode="json")
-    marked = bool(spec.workflow and re.search(r"\[plan [0-9a-f]{32}\]\Z", spec.workflow.name)
-                  and re.search(r"\[step [\s\S]+; card [0-9a-f]{32}\]\Z", spec.workflow.stage))
-    if marked or (plan and plan.current):
-        if not plan or not plan.current or not proposal or plan.scope != current_scope() or not plan.matches_card(given):
-            raise ApiError(422, "invalid_spec", "This card no longer belongs to the current plan step.")
-        if plan.confirmed and (plan.expires_at == 0 or plan.expires_at > time.time() or plan.receipt or plan.running):
-            raise ApiError(422, "invalid_spec", "This plan step has already been confirmed.")
-        plan.confirmed = True
-        plan.expires_at = 0
-    # issue() writes pending/<id>.json and globs the directory: not on the loop that drives the relay
-    try:
-        conf = await run_in_threadpool(get_gate().issue, spec, confirmed_by=req.confirmed_by.strip() or "designer",
-                                       channel=CONFIRM_CHANNEL, scope=current_scope())
-    except BaseException:
-        if marked and plan:
-            plan.confirmed = False
-        raise
-    if marked and plan:
-        plan.token_digest = Plan.fingerprint(conf.token)
-        plan.receipt = None
-        plan.expires_at = datetime.fromisoformat(conf.expires_at).timestamp()
-        get_session_store().bind_plan_token(plan.token_digest, plan, conf.projection_hash)
-    if session is not None:
-        # What the chat's supervisor reads when the page reports this run (backend.roles).
-        session.confirmed_spec = spec.model_dump(mode="json")
+    conf = await run_in_threadpool(get_gate().issue, spec, confirmed_by=req.confirmed_by.strip() or "designer",
+                                   channel=CONFIRM_CHANNEL, scope=current_scope())
     return {"token": conf.token, "spec_hash": conf.spec_hash, "expires_at": conf.expires_at, "card": spec.card()}
 
 
@@ -1573,7 +1318,7 @@ async def execute_code(req: ExecuteRequest):
     client = await get_revit_client()
     result = await run_code(gate=get_gate(), ledger=get_ledger(), client=client, code=req.code,
                             parameters=req.parameters, token=token, host=HOST, scope=current_scope())
-    return _execution_payload(result)
+    return execution_payload(result)
 
 
 @router.post("/solidify", dependencies=[Depends(require_admin)],

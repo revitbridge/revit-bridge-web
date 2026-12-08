@@ -102,15 +102,15 @@ it('adds and edits a saved library entry, assigns a role, then deletes it', asyn
   await click('Save entry')
   expect(JSON.parse(String(calls.mock.calls.at(-1)![1]?.body))).not.toHaveProperty('api_key')
   expect(section.textContent).toContain('revised')
-  const analyst = section.querySelectorAll('select')[3]
-  await act(async () => { analyst.value = 'Studio'; analyst.dispatchEvent(new Event('change', { bubbles: true })) })
-  expect(JSON.parse(String(calls.mock.calls.at(-1)![1]?.body))).toEqual({ role: 'analyst', entry: 'Studio' })
+  const looker = section.querySelectorAll('select')[2]
+  await act(async () => { looker.value = 'Studio'; looker.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(JSON.parse(String(calls.mock.calls.at(-1)![1]?.body))).toEqual({ role: 'looker', entry: 'Studio' })
   await click('Delete')
   expect(calls.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0)
   await click('Delete?')
   expect(calls.mock.calls.at(-1)![1]?.method).toBe('DELETE')
   expect(section.querySelectorAll('li')).toHaveLength(1)
-  expect(analyst.value).toBe('')
+  expect(looker.value).toBe('')
   act(() => root.unmount())
   node.remove()
 })
@@ -144,7 +144,7 @@ it('preserves legacy keys while the local host is unconfigured and suppresses th
 it('opens the ledger under Evidence in the navigation and at its own address', async () => {
   const page = await mount('/')
   const tabs = [...page.node.querySelectorAll<HTMLButtonElement>('.tab-bar button')]
-  expect(tabs.map(b => b.textContent)).toEqual(['Chat', 'Tools', 'Workflows', 'Evidence', 'Settings'])
+  expect(tabs.map(b => b.textContent)).toEqual(['Chat', 'Tools', 'Evidence', 'Settings'])
   await act(async () => tabs.find(b => b.textContent === 'Evidence')!.click())
   expect(window.location.pathname).toBe('/evidence')
   expect(page.node.querySelector('main h3')?.textContent).toBe('Evidence')
@@ -202,7 +202,7 @@ it('shows Chinese navigation, connection status and model settings', async () =>
   const language = vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['zh-CN'])
   try {
     const page = await mount('/settings')
-    expect(page.node.querySelector('.tab-bar')?.textContent).toBe('对话工具工作流证据设置')
+    expect(page.node.querySelector('.tab-bar')?.textContent).toBe('对话工具证据设置')
     expect(page.node.querySelector('.runtime-chips')?.textContent).toContain('已连接')
     expect(page.node.textContent).toContain('当前使用的模型')
     await page.unmount()

@@ -21,20 +21,6 @@ class SelectionState(BaseModel):
         return self.document_id == other.document_id and self.stamp == other.stamp
 
 
-class SelectionReference(SelectionState):
-    categories: dict[str, int]
-    categories_partial: bool = False
-
-
-def uses_current_selection(spec, pack):
-    if not pack:
-        return False
-    params = spec.execution_projection()["params"]
-    return pack.name == "delete_selected" or any(
-        p["name"] in ("element_id", "element_ids") and p.get("default") == ""
-        and params.get(p["name"]) in (None, "") for p in pack.parameters)
-
-
 async def read(client) -> SelectionState | None:
     try:
         reply = await asyncio.wait_for(client.send_command(STATE_METHOD, {}), 3)

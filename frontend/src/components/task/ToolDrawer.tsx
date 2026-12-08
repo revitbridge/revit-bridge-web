@@ -1,7 +1,6 @@
 import { uiText } from '../../utils/strings'
 import { useEffect, useRef, useState } from 'react'
 import { bridgeApi } from '../../api/bridge'
-import { workflowApi, type Workflow } from '../../api/workflows'
 import { useSessionStore } from '../../store'
 import type { HostFunction, RevitHealthResponse, ToolDetail, ToolInfo } from '../../types/api'
 import { describePreconditions } from '../capabilities/directRun'
@@ -60,16 +59,12 @@ export default function ToolDrawer({ onExample }: { onExample: (example: string)
   const [tools, setTools] = useState<ToolInfo[] | null>(null)
   const [error, setError] = useState(false)
   const [functions, setFunctions] = useState<HostFunction[]>([])
-  const [workflows, setWorkflows] = useState<Workflow[]>([])
-  const [workflowError, setWorkflowError] = useState(false)
   const [functionError, setFunctionError] = useState(false)
   const [query, setQuery] = useState('')
   const [health, setHealth] = useState<RevitHealthResponse | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     let active = true
-    workflowApi.list().then(list => { if (active) { setWorkflows(list); setWorkflowError(false) } })
-      .catch(() => { if (active) { setWorkflows([]); setWorkflowError(true) } })
     bridgeApi.hostFunctions().then(list => { if (active) { setFunctions(list); setFunctionError(false) } })
       .catch(() => { if (active) setFunctionError(true) })
     bridgeApi.listTools().then(list => { if (active) { setTools(list); setError(false) } })
@@ -89,10 +84,8 @@ export default function ToolDrawer({ onExample }: { onExample: (example: string)
   const shown = (tools ?? []).filter(t => [t.name, t.display_name, t.description, ...(t.applies_when ?? [])]
     .join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const visibleFunctions = functions.filter(f => (f.name + ' ' + f.description).toLowerCase().includes(query.trim().toLowerCase()))
-  const visibleWorkflows = workflows.filter(w => [w.name, w.display_name, w.summary, w.description].join(' ')
-    .toLowerCase().includes(query.trim().toLowerCase()))
-  const total = (tools?.length ?? 0) + functions.length + workflows.length
-  const shownCount = shown.length + visibleFunctions.length + visibleWorkflows.length
+  const total = (tools?.length ?? 0) + functions.length
+  const shownCount = shown.length + visibleFunctions.length
   const groupOf = (t: ToolInfo) => !t.builtin ? 'My tools' : t.ui_only ? 'View and selection'
     : t.read_only ? 'Read only' : t.read_only === false ? 'Changes the model' : 'Built-in'
   const groups = ['Read only', 'View and selection', 'Changes the model', 'Built-in', 'My tools'].map(key => ({
@@ -112,13 +105,7 @@ export default function ToolDrawer({ onExample }: { onExample: (example: string)
       <p role="status">{error ? uiText("Could not refresh the catalog") : tools === null ? uiText("Loading")
         : total === 0 ? uiText("No tools available") : shownCount === 0 ? uiText("No matching tools") : shownCount + ' / ' + total}</p>
       {functionError && <p role="status">{uiText("Host functions could not be loaded.")}</p>}
-      {workflowError && <p role="status">{uiText("Workflows could not be loaded.")}</p>}
       <div className="catalog-groups">
-      {visibleWorkflows.length > 0 && <section><h3>{uiText("Workflows")}</h3>
-        {visibleWorkflows.map(w => <details key={w.name}><summary>{w.display_name} <small>{w.name}</small></summary>
-          <p>{w.summary}</p><p>{w.description}</p>
-          <button onClick={() => choose(uiText('Run {0}', w.name))}>{uiText("Use in chat")}</button>
-        </details>)}</section>}
       {visibleFunctions.length > 0 && <section><h3>{uiText("Host functions")}</h3>
         {visibleFunctions.map(f => <details key={f.name}><summary><code>{f.name}</code> <span className="badge">{f.class === 'ui_only' ? uiText("View only") : uiText("Read only")}</span></summary><p>{f.description}</p>
           {f.parameters.length > 0 && <ParameterTable parameters={f.parameters} />}</details>)}</section>}

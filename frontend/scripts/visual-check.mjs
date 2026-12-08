@@ -48,10 +48,7 @@ async function walk(browser, origin, language, width, height, scheme) {
     const page = await ctx.newPage()
     page.setDefaultTimeout(6000)
     page.on('pageerror', error => errors.push(error.message))
-    // A diagram of a fictional view, used solely as the mock view_image payload.
-    await page.setContent('<svg width="320" height="180" style="display:block" viewBox="0 0 320 180"><rect width="320" height="180" fill="#f0f3ed"/><g fill="none" stroke="#465955" stroke-width="4"><path d="M28 20h266v140H28z M128 20v54m0 22v64M28 96h55m24 0h106m26 0h55M215 20v76"/></g><g stroke="#82aa9e" fill="none"><path d="M128 74a22 22 0 0 0 22 22h-22 M83 96a24 24 0 0 1 24-24v24"/><path d="M40 32h48v30H40zM166 36h34v38h-34zM244 112h34v34h-34z"/></g></svg>')
-    const png = (await page.locator('svg').screenshot()).toString('base64')
-    const mock = fixtures(zh, png)
+    const mock = fixtures(zh)
     await ctx.route('**/*', async route => {
       const url = new URL(route.request().url())
       if (url.origin !== origin) {
@@ -93,7 +90,7 @@ async function walk(browser, origin, language, width, height, scheme) {
     await page.locator('.current-selection button').waitFor()
     await shot('chat-conversation')
     // A tall transcript needs multiple viewport shots, especially at phone width.
-    for (const [name, selector] of Object.entries({ capture: '.chat-capture', plan: '.task-plan', card: '.spec-card', question: '.inline-form' })) {
+    for (const [name, selector] of Object.entries({ card: '.spec-card', question: '.inline-form' })) {
       await page.locator(selector).evaluate(el => el.scrollIntoView({ block: 'center' }))
       await shot('chat-' + name)
     }
@@ -107,7 +104,7 @@ async function walk(browser, origin, language, width, height, scheme) {
 
     const views = [
       ['tools', '/tools', '.pack-table tbody tr'], ['workbench', '/capabilities/workbench', '.hostv2-workbench-editor'],
-      ['authoring', '/capabilities/authoring', '.authoring-page li'], ['workflows', '/workflows', '.workflow-packs li'],
+      ['authoring', '/capabilities/authoring', '.authoring-page li'],
       ['evidence', '/evidence', '.evidence-row'], ['settings-models', '/settings', 'form input[type=url]'],
       ['settings-connection', '/settings/connection', '.bridge-status-row'], ['settings-remote', '/settings/remote-mcp', '.remote-mcp table'],
       ['settings-usage', '/token', '.token-run'],
@@ -115,10 +112,6 @@ async function walk(browser, origin, language, width, height, scheme) {
     for (const [name, path, ready] of views) {
       await page.goto(origin + path)
       await page.locator(ready).first().waitFor()
-      if (name === 'workflows') {
-        await page.locator('.workflow-actions select').selectOption('level_wall')
-        await page.locator('.workflow-steps ol > li').nth(1).waitFor()
-      }
       await shot(name === 'authoring' ? 'authoring-empty' : name)
       if (name === 'authoring') {
         await page.locator('.authoring-page textarea').first().fill(zh ? '读取当前视图名称。' : 'Read the active view name.')
@@ -136,10 +129,6 @@ async function walk(browser, origin, language, width, height, scheme) {
         await page.locator('.hostv2-workbench-rollback.is-safe').waitFor()
         await action('save').evaluate(el => el.scrollIntoView({ block: 'center' }))
         await shot('authoring-ready-to-save')
-      }
-      if (name === 'workflows') {
-        await page.locator('.workflow-steps ol > li').last().scrollIntoViewIfNeeded()
-        await shot('workflow-steps')
       }
       if (name === 'evidence') {
         await page.locator('.record-id').first().click()

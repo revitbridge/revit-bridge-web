@@ -1,4 +1,4 @@
-import { getConfig, modelRoles, readLibrary, updateModels, type LibraryEntry, type ModelSelection, type RoleName, type SelectionRole } from '../../config'
+import { ROLES, readLibrary, updateModels, type LibraryEntry, type ModelSelection, type RoleName, type SelectionRole } from '../../config'
 import { cleanBrowserKey } from '../../store'
 
 export const endpoint = '/api/v1/settings/models'
@@ -22,9 +22,9 @@ export function subscribeModelDetails(listener: (details: ModelDetails) => void)
 export function applyModelDetails(details: ModelDetails, defaultsChanged = false) {
   const library = details.library ?? []
   const entries = readLibrary(library.filter(entry => !entry.shadowed && entry.selectable !== false))
-  const models: ModelSelection = { planner: null, analyst: null, supervisor: null, optimizer: null }
+  const models: ModelSelection = { planner: null, looker: null }
   const selection = { ...models }
-  for (const role of modelRoles(getConfig().features.harness)) {
+  for (const role of ROLES) {
     if (details.models[role]) models[role] = details.models[role].model || null
     if (details.selection?.[role]) selection[role] = details.selection[role].entry ?? null
   }

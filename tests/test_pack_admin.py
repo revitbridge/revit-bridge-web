@@ -7,6 +7,7 @@ X-Admin-Token check as the skill writes, /api/logs and the device list.
 Reading, choosing, asking, confirming and running stay open as before.
 """
 from __future__ import annotations
+from tests.chat_helpers import model
 
 import pytest
 
@@ -133,28 +134,14 @@ def test_the_contract_says_so(client):
     assert not any(p["name"] == "x-admin-token" for p in spec["paths"][f"{B}/tools/{{name}}"]["get"]["parameters"])
 
 
-def test_the_model_has_no_door_to_the_packs(client, tmp_path, monkeypatch):
-    """The chat's tools only read packs: a model that names a writing tool gets unknown_tool."""
-    import httpx
-
-    from backend import llm as llm_module
-    from backend.api.model_tools import TOOL_NAMES
-    from tests.fake_model import FakeModel, text_turn, tool_turn
-
-    assert TOOL_NAMES == {"get_project_snapshot", "query", "list_tools", "get_tool_choices", "missing_params",
-                          "reconcile", "propose_spec", "ask_designer", "set_plan", "ask_selection", "open_view",
-                          "capture_view_image", "use_workflow"}
-    fake = FakeModel([tool_turn(("solidify", SOLIDIFY), ("delete_tool", {"name": "create_beam"}),
-                                ("import_tool", {"yaml": IMPORT_YAML})), text_turn("no")])
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(llm_module.httpx, "AsyncClient",
-                        lambda *a, **k: real_client(*a, **{**k, "transport": fake.transport}))
-    resp = client.post("/api/chat", json={"message": "save it as a pack"},
-                       headers={"X-LLM-Base-Url": "https://model.example/v1", "X-LLM-Model": "m", "X-LLM-Key": "k"})
-    assert resp.status_code == 200
-    assert fake.tool_results("solidify")[0]["error"] == "unknown_tool"
-    assert fake.tool_results("delete_tool")[0]["error"] == "unknown_tool"
-    assert fake.tool_results("import_tool")[0]["error"] == "unknown_tool"
+def test_the_model_has_no_door_to_the_packs(client, tmp_path, model):
+    from tests.chat_helpers import post_chat, HEADERS
+    from tests.fake_model import text_turn, tool_turn
+    model.turns += [tool_turn(("solidify", SOLIDIFY)), text_turn("Unavailable")]
+    reply = post_chat(client, json={"message": "Save a pack"}, headers=HEADERS)
+    assert reply.is_success and model.requests
+    offered = {t["function"]["name"] for t in model.requests[0]["tools"]}
+    assert offered.isdisjoint({"solidify", "delete_tool", "import_tool"})
     untouched(client, tmp_path)
 
 

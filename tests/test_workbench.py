@@ -21,8 +21,6 @@ from revit_bridge.paths import builtin_capabilities_dir, user_capabilities_dir
 from revit_bridge.revit.client import RevitClient
 
 from backend.api import bridge as bridge_module
-from backend.api.model_tools import call_tool
-from backend.session import Session
 from tests.fake_revit import FakeRevit, model_handler
 from tests.test_api_v1 import B, WALL, confirm, spec_for
 from tests.test_deploy_mode import LOCAL
@@ -614,26 +612,6 @@ def test_routes_refuse_a_bad_tool_name_before_the_store_is_asked(client_local, n
     assert not user_dir.exists() or not list(user_dir.iterdir())
 
 
-@pytest.mark.parametrize("name", ["con", "NUL", "com1", "lpt9", "a/../b", "", None, 7])
-def test_the_model_s_tools_refuse_a_bad_tool_name_before_the_store_is_asked(env, no_store_calls, name):
-    session = Session(session_id="s")
-
-    def run(tool: str, args: dict):
-        return asyncio.run(call_tool(tool, args, session))
-
-    assert run("missing_params", {"tool": name}).result["error"] == "invalid_tool_name"
-    assert run("get_tool_choices", {"name": name}).result["error"] == "invalid_tool_name"
-    spec = {"task": "x", "action": {"kind": "run_tool", "tool": name}, "parameters": []}
-    reconciled = run("reconcile", {"spec": spec, "snapshot": None}).result
-    proposed = run("propose_spec", {"spec": spec})
-    if isinstance(name, str) and name:
-        assert reconciled["error"] == "invalid_tool_name"
-        assert proposed.spec_event is None and proposed.result["accepted"] is False
-        assert proposed.result["errors"][0]["code"] == "invalid_tool_name"
-        assert session.spec is None
-    assert no_store_calls == []
-
-
 def test_good_names_still_reach_the_store(client):
     assert bridge_module.tool_name_problem("create_wall") is None
     assert bridge_module.tool_name_problem("_private2") is None
@@ -665,15 +643,14 @@ def child_env() -> dict:
 def test_a_pack_another_process_saves_is_listed_at_once(client_local):
     client, user_dir = client_local
     before = {t["name"] for t in client.get(f"{B}/tools").json()}
-    session = Session(session_id="s")
-    assert "from_mcp" not in {t["name"] for t in asyncio.run(call_tool("list_tools", {}, session)).result}
+    assert "from_mcp" not in {t["name"] for t in bridge_module.list_packs(catalog=True)}
 
     write_pack_in_another_process(child_env(), "from_mcp")
     assert (user_dir / "from_mcp.yaml").is_file()
     listed = {t["name"]: t for t in client.get(f"{B}/tools").json()}
     assert set(listed) == before | {"from_mcp"}
     assert listed["from_mcp"] == {**listed["from_mcp"], "builtin": False, "origin": "user", "directory": str(user_dir)}
-    model_listing = {t["name"]: t for t in asyncio.run(call_tool("list_tools", {}, session)).result}
+    model_listing = {t["name"]: t for t in bridge_module.list_packs(catalog=True)}
     assert model_listing["from_mcp"]["origin"] == "user" and "directory" not in model_listing["from_mcp"]
     assert client.get(f"{B}/tools/from_mcp").json()["description"] == "from the MCP server"
 
@@ -736,3 +713,11 @@ def test_the_suite_never_uses_the_real_data_root(env, tmp_path):
     """Every test above runs under conftest's env: the package's data root is the test's own."""
     assert Path(os.environ["REVIT_BRIDGE_DATA_DIR"]) == tmp_path / "data"
     assert tmp_path in user_capabilities_dir().parents
+
+@pytest.mark.parametrize("name", ["con", "NUL", "com1", "lpt9", "a/../b", "", None, 7])
+def test_harness_revit_port_refuses_invalid_names_before_store_access(env, no_store_calls, name):
+    from backend.chat_service import WebRevit
+    port = WebRevit(None)
+    with pytest.raises(bridge_module.ApiError) as refused:
+        asyncio.run(port.run_pack(name=name))
+    assert refused.value.payload["error"] == "invalid_tool_name"

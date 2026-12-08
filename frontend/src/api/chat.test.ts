@@ -44,14 +44,6 @@ describe('parseSseFrame', () => {
     expect(event).toEqual({ type: 'spec', ...data })
   })
 
-  it('reads plan snapshots and ignores incomplete or ambiguous steps', () => {
-    const step = { id: 'wall', title: 'Create a wall', status: 'proposed' }
-    const parse = (steps: unknown[]) => parseSseFrame('event: plan\ndata: ' + JSON.stringify({ plan_id: 'p', steps }))
-    expect(parse([step])).toEqual({ type: 'plan', plan_id: 'p', steps: [step] })
-    expect(parse([step, step])).toBeNull()
-    expect(parse([{ ...step, status: 'running' }])).toBeNull()
-  })
-
   it('wraps the execution result under execution', () => {
     const execution = { success: false, error: 'validation_failed', tool: 'create_wall', result: { Status: 'Created' },
       validation: { validator: 'count_delta', passed: false, checks: [{ name: 'count_delta', passed: false, detail: 'd' }] },
@@ -103,21 +95,9 @@ describe('parseSseFrame', () => {
       ['usage', { role, model: 'repair', round: 2, input: 12, output: 5, ms: 10 }],
     ] as const) {
       const event = parseSseFrame(`event: ${type}\ndata: ${JSON.stringify(data)}`)
-      if (role === 'unknown' || role === 'optimizer') expect(event).toBeNull()
+      if (role !== 'looker') expect(event).toBeNull()
       else expect(event).toMatchObject({ type, ...data })
     }
-  })
-
-  it('accepts typed review verdicts and drops malformed ones', () => {
-    const parse = (data: unknown) => parseSseFrame('event: review\ndata: ' + JSON.stringify(data))
-    for (const data of [
-      { verdict: 'pass', note: 'Looks good' }, { verdict: 'revise', note: '' },
-      { verdict: 'revise', note: 'Check dimensions', sent_back: true },
-      { verdict: 'revise', note: 'Check dimensions', sent_back: false },
-    ]) expect(parse(data)).toEqual({ type: 'review', ...data })
-    for (const data of [null, [], {}, { note: 'text' }, { verdict: 'accept', note: '' }, { verdict: 'pass' },
-      { verdict: 'pass', note: {} }, { verdict: 'revise', note: '', sent_back: 0 },
-      { verdict: 'revise', note: '', sent_back: 'false' }]) expect(parse(data)).toBeNull()
   })
 
   it('ignores trace frames it cannot read, and a tool without optional fields has none', () => {
@@ -152,18 +132,6 @@ describe('parseSseFrame', () => {
 })
 
 describe('the mentions event and the picks in a request', () => {
-  it('reads the mentions event: the package items as they are, each problem with its reason', () => {
-    const resolved = [{ kind: 'level', id: 312, name: 'F2', label: 'F2', detail: '3000 mm', elevation_mm: 3000 }]
-    const data = { resolved, not_found: [{ kind: 'link', id: 502, reason: 'not_loaded' }],
-      invalid: [{ kind: 'view', id: 5, reason: 'invalid' }], unresolved: [], warnings: ['row 3: no id'] }
-    expect(parseSseFrame(`event: mentions\ndata: ${JSON.stringify(data)}`)).toEqual({ type: 'mentions', ...data })
-    // Lists that are missing or not lists are empty; entries that are not objects are dropped.
-    expect(parseSseFrame('event: mentions\ndata: {"resolved": "x", "unresolved": [1, {"kind": "level", "id": 2, "reason": "revit_unreachable"}]}'))
-      .toEqual({ type: 'mentions', resolved: [], not_found: [], invalid: [],
-                 unresolved: [{ kind: 'level', id: 2, reason: 'revit_unreachable' }] })
-    expect(parseSseFrame('event: mentions\ndata: [1, 2]')).toBeNull()
-  })
-
   it('sends the picks with the message, and no mentions field without any', async () => {
     const bodies: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {

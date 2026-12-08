@@ -11,7 +11,7 @@ from revit_bridge.paths import builtin_capabilities_dir
 from revit_bridge.revit.capabilities import discover
 
 from backend.api.errors import ApiError
-from backend.llm import CallStats, LLMError, stream_completion
+from revit_harness.llm import CallStats, LLMError, stream_completion
 from backend.log_store import get_log_store
 from backend.models_file import resolve
 

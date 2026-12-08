@@ -165,32 +165,16 @@ export interface Skill {
   raw?: string
 }
 
-export type PlanStatus = 'pending' | 'proposed' | 'done' | 'failed' | 'skipped'
-export interface PlanStep {
-  id: string
-  title: string
-  status: PlanStatus
-  evidence_id?: string
-}
-export interface TaskPlan {
-  plan_id: string
-  workflow?: string
-  steps: PlanStep[]
-}
-
 export interface ChatMessage {
-  reviewReturn?: { note: string; textOffset: number; cardsBefore: number }
+  proposal?: Extract<HostEvent, { type: 'spec' }>
+  receipt?: ExecutionResult
+  attachment?: Record<string, unknown>
+  look?: Record<string, unknown>
   sketch?: { image: string; view_name: string; lines: number }   // the sketch sent with a user message
-  images?: ViewImage[]
-  missingTool?: MissingTool
   currentSelection?: number
   selectionOmissions?: Record<string, number>
-  imageNotice?: string
-  plan?: TaskPlan
-  stepResults?: Record<string, ExecutionResult>
   continuesTurn?: boolean
   form?: DesignerForm
-  supervisorForm?: boolean
   answered?: 'form' | 'text' | 'replaced' | 'invalid' | 'execution'
   role: 'user' | 'assistant' | 'host'   // host: a note from the page itself, e.g. the execution result going to the model
   content: string
@@ -317,8 +301,6 @@ export interface DesignerOption {
 }
 
 export interface DesignerForm {
-  selection?: SelectionQuestion
-  workflow_preview?: { summary: string; steps: { title: string; tool: string }[] }
   ask_id: string
   questions: { id: string; text: string; options: DesignerOption[]; allow_other?: boolean; multiple?: boolean }[]
 }
@@ -370,52 +352,27 @@ export interface SketchDraft {
 
 export interface HostRequest {
   sketch?: { capture_id: string; strokes: number[][][]; level?: string; image?: string }
-  selection_answer?: string
-  hidden_captures?: string[]
   current_selection?: SelectionState
-  run?: 'confirm' | 'auto'
   answers?: DesignerAnswers
-  message?: string
-  execution?: ExecutionResult
+  message: string
   session_id: string | null
-  bridge?: boolean
   mentions?: MentionRef[]
-  mode?: string    // harness profile name or auto; absent: the host's default
-}
-
-export interface Review {
-  verdict: 'pass' | 'revise'
-  note: string
-  sent_back?: boolean
 }
 
 /* The SSE events of one turn, as chatEvents() yields them. */
 export type HostEvent =
-  | ({ type: 'review' } & Review)
-  | ({ type: 'missing_tool' } & MissingTool)
-  | { type: 'ask_selection'; ask_id: string; selection: SelectionQuestion }
-  | ({ type: 'view_image' } & ViewImage)
-  | { type: 'capture_context'; states: Record<string, string> }
-  | { type: 'image_notice'; reason: string }
-  | ({ type: 'plan' } & TaskPlan)
+  | { type: 'context' | 'look'; data: Record<string, unknown> }
   | ({ type: 'questions' } & DesignerForm)
   | { type: 'session'; id: string }
   | { type: 'token'; text: string }
   | { type: 'spec'; spec: TaskSpec; card: string; errors: SpecError[]; reconcile: ReconcileResult | null;
-      run?: 'confirm' | 'auto'; run_reason?: string; selection_reference?: SelectionReference; assistant_selection?: AssistantSelection;
       reconcile_error?: { error: string; message?: string } }
   | { type: 'execution'; execution: ExecutionResult }
-  | ({ type: 'mentions' } & MentionReport)   // what the host found for the message's picks
   | StageEvent | ToolEvent | UsageEvent      // what the host did: its stage, each tool call, each model call's tokens
   | { type: 'error'; detail: string }
   | { type: 'done' }
 
 export interface SelectionState { document_id: string; stamp: string; count: number }
-export interface SelectionReference extends SelectionState { categories: Record<string, number>; categories_partial?: boolean }
-export interface MissingTool { request: string; question: string; choices: Record<'authoring' | 'remote_mcp' | 'dismiss', string> }
-export interface SelectionQuestion { prompt: string; mode: 'single' | 'multiple' | 'box'; category?: string }
-export interface AssistantSelection { tool: string; count: number | null; ids: string[] }
-export interface ViewImage { context_reason?: string; capture_id: string; png_base64: string; width: number; height: number; view_name: string }
 
 export interface HostFunction {
   name: string

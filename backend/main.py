@@ -28,10 +28,10 @@ from revit_bridge.capabilities import ToolStore
 
 from backend.api import bridge, chat, errors, logs, skills, usage
 from backend.api.settings import ModelSettingsCacheControl, router as model_settings_router
-from backend.api.workflows import router as workflows_router
+from backend.chat_service import Scopes
 from backend.config import CLOUD_ONLY_VARIABLES, ConfigError, WebSettings, get_settings, reset_settings
 from backend.localguard import LocalModeGuard, host_names_for, with_frame_policy
-from backend.llm import BROWSER_KEYS_DISABLED, HEADER_KEY
+from backend.model_endpoint import BROWSER_KEYS_DISABLED, HEADER_KEY
 from backend.models_file import config_features, get_models, log_models
 from backend.remote_mcp import RemoteMCP
 from backend.api.remote_mcp import SETTINGS as MCP_SETTINGS, router as remote_mcp_router
@@ -41,7 +41,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelna
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 _log = logging.getLogger("backend")
@@ -91,6 +91,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
                     "a WebSocket relay for remote add-ins and a bring-your-own-model chat.",
     )
 
+    app.state.chat_scopes = Scopes()
     app.state.selection_watches = {}
     app.state.remote_mcp = remote
     # An exact ASGI route keeps POST /mcp at its advertised URL (no slash redirect).
@@ -124,7 +125,6 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     app.include_router(logs.router)
     app.include_router(usage.router)
     app.include_router(bridge.router)
-    app.include_router(workflows_router)
     # The relay, pairing and the device list only on a cloud host; a local host
     # answers their paths 404 cloud_mode_only.
     app.include_router(bridge.relay_router if settings.cloud else bridge.cloud_only_router)
@@ -135,14 +135,11 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
 
     @app.get("/config.json", tags=["meta"])
     def config_json(request: Request):
-        """Runtime configuration for the SPA (read once at startup). ``features.chatModes``
-        lists the chat modes the caller may pick: on a cloud host every mode only with the
-        right ``X-Admin-Token``, else ``auto`` alone."""
+        """Public runtime configuration for the SPA."""
         settings = get_settings()
         body = settings.config_json(admin=settings.admin_token_ok(request.headers.get("x-admin-token")))
         # Each role's model name (from LLM_MODEL or the models file) and where it comes from.
         body["features"].update(config_features(settings, get_models()))
-        body["features"]["harness"] = settings.harness.features()
         return JSONResponse(body, headers={"Cache-Control": "no-cache"})
 
     dist = frontend_dist or FRONTEND_DIST
@@ -176,9 +173,6 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
 
     log_deploy_mode(settings)
     log_models(settings, models)
-    _log.info("chat: default mode %s (single: LLM_SINGLE_MODEL=1, roles_analyst: ROLES_ANALYST=on; "
-              "planner tools: %s); a request's mode is honoured %s", settings.chat_mode_default,
-              settings.roles_planner_tools, "for an admin only" if settings.cloud else "always")
     return app
 
 

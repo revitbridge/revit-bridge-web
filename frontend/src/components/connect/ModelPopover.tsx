@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { apiFetch } from '../../api/client'
-import { defaultModel, getConfig, INHERITS, selectorRoles, subscribeConfig, type SelectionRole } from '../../config'
+import { defaultModel, getConfig, ROLES, subscribeConfig, type SelectionRole } from '../../config'
 import { useSessionStore } from '../../store'
 import { roleLabel, uiText } from '../../utils/strings'
 import Icon from '../shared/Icon'
@@ -28,11 +28,10 @@ export function ModelSelectors() {
 
   return <div className="model-selectors">
     {modelLibrary.length === 0 && <p>{uiText('The model library is empty.')}</p>}
-    {selectorRoles(features.harness).map(role => {
+    {ROLES.map(role => {
       const selected = (pending?.role === role ? pending.entry : modelSelection[role]) || ''
       const entry = modelLibrary.find(item => item.name === selected)
       const fallback = defaultModel(role)
-      const inherited = role !== 'optimizer' && INHERITS[role]
       return <div key={role}>
         <label><span>{roleLabel(role, true)}</span>
           <select value={selected} disabled={locked || !!pending || (!modelLibrary.length && !selected)}
@@ -43,9 +42,6 @@ export function ModelSelectors() {
             {modelLibrary.map(item => <option value={item.name} key={item.name}>{item.name} - {item.model}</option>)}
           </select>
         </label>
-        {inherited && !selected && <p className="section-copy small">{inherited === 'analyst'
-          ? uiText("Uses the analyst's model unless the host maps this role.")
-          : uiText("Uses the planner's model unless the host maps this role.")}</p>}
         {role === 'looker' && <p className="section-copy small">{uiText("Runs only when its model can read images and the planner's cannot.")}</p>}
         {role === 'planner' && entry && !entry.vision &&
           <p className="section-copy small">{uiText('This model cannot see sketches or captures.')}</p>}

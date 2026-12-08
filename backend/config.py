@@ -1,104 +1,4 @@
-"""Host settings, read once from environment variables.
-
-Environment controls deployment. The optional models.yml selects role entries and
-provider options at startup. backend.model_settings reads saved credentials on
-demand. /config.json publishes the browser-facing subset.
-
-    DEPLOY_MODE                 "local" (default) or "cloud". local: this machine
-                                only - the server must be reachable on loopback
-                                only, there is no relay, no pairing and no admin
-                                password (changing packs and skills and reading
-                                logs needs none), and backend.localguard refuses
-                                every request that does not come straight from a
-                                browser on this machine. cloud: the relay, pairing
-                                and ADMIN_PASSWORD, which is then required
-    HOST / PORT                 bind address of the server (127.0.0.1:7860 in
-                                local mode, 0.0.0.0:7860 in cloud mode)
-    BIND_ADDRESS                the host address docker-compose.yml publishes the
-                                port on; compose passes it into the container,
-                                where local mode checks it instead of HOST
-    CORS_ORIGINS                cloud only: comma-separated origins when the SPA is
-                                hosted elsewhere (empty = same-origin only)
-    PUBLIC_WS_BASE              cloud only: wsBase announced in /config.json when
-                                the relay is reached on another address than the
-                                page ("" = derived from the page origin)
-    DATA_DIR                    writable directory of this host: skills/,
-                                interaction_logs.db (default ./data)
-    SKILLS_DIR                  optional read-only directory replacing the built-in
-                                skill directory (the wheel's skills/, laid out as
-                                <skill>/SKILL.md + references/); every file in it
-                                is enabled unless it says otherwise; an empty
-                                directory lists no built-in skills
-    LLM_BASE_URL / LLM_MODEL / LLM_API_KEY
-                                server-side values with priority over saved profiles
-                                and eligible guest headers
-    REVIT_BRIDGE_WEB_HOME       directory holding secrets.json and mcp-tokens.json (default: per-user config)
-    ALLOW_BROWSER_KEYS          on/off; default on in cloud mode, off locally
-    LLM_ALLOW_HTTP              "1" lets a browser-supplied base URL use plain http
-                                and a loopback or private address, and a models
-                                file entry use http to any host (not only loopback)
-    LLM_MAX_TOKENS              optional, 256 to 65536: the output limit (max_tokens)
-                                of every model call whose models file entry sets
-                                none - the server's model, a browser-set model, and
-                                every call without a models file. Unset: 16384
-                                (backend.llm.DEFAULT_MAX_TOKENS). Anything else
-                                refuses the start
-    MODELS_FILE                 the models file: an endpoint, model and key variable
-                                per entry, an entry per role (analyst, planner,
-                                supervisor); default DATA_DIR/models.yml. No file
-                                there: LLM_* and the headers as above. Given and
-                                missing, or invalid: no start (backend.models_file)
-    HARNESS_FILE                named chat profiles; default DATA_DIR/harness.yml.
-                                A file default overrides the environment's chat mode.
-    LLM_SINGLE_MODEL            "1": the chat's default mode is single - one model loop
-                                (the planner's model, the whole host text, every
-                                tool), as before the roles split. Default: the roles
-                                (backend.roles), each with its own text, tools and
-                                model
-    ROLES_PLANNER_TOOLS         with the roles: "route" (default) - the planner gets
-                                and may call the tools of the analyst's route only;
-                                "all" - all seven on every route (a prefix that stays
-                                the same for a provider's cache). For measuring both
-    ROLES_ANALYST               "off" (default): the roles are planner + supervisor -
-                                every message goes straight to the planner with route
-                                tool; "on": the analyst routes each message first
-                                (analyst + planner + supervisor)
-
-The chat's mode (``chat_mode_default``, what a request's ``mode: auto`` runs):
-the harness file's default when set, else ``single`` with LLM_SINGLE_MODEL=1, else ``roles_analyst`` with ROLES_ANALYST=on, else
-``roles``. A request may name another one (``resolve_chat_mode``): a local host honours
-it, a cloud host only for an admin-authenticated request.
-    ADMIN_PASSWORD             cloud only, required there: the X-Admin-Token of
-                                pack and skill changes, /api/logs and the device list
-    MAX_DEVICES                 cloud only: how many paired add-ins may be
-                                connected at once (default 20)
-    CHAT_RATE_LIMIT             requests per minute per IP on /api/chat and on
-                                /api/v1/bridge/spec/confirm (default 30)
-
-A local host refuses to start with ADMIN_PASSWORD set (that is a cloud
-deployment missing DEPLOY_MODE=cloud: started as local it would have no
-password at all) or with CORS_ORIGINS set (a local host answers its own origin
-only). Given MAX_DEVICES or PUBLIC_WS_BASE it starts anyway and logs one line
-per variable it does not use. The image sets
-REVIT_BRIDGE_WEB_CONTAINER=1: inside a container the server listens on the
-container's own interface, and what is reachable from outside is the published
-BIND_ADDRESS, so local mode checks that one there (see ``exposed_address``).
-
-The package reads its own variables: REVIT_BRIDGE_DATA_DIR (its data root:
-user capability packs, usage.json, the evidence ledger, auth/devices.json),
-REVIT_BRIDGE_CAPABILITIES_DIR (the user pack directory alone),
-REVIT_BRIDGE_HOST / PORT / TOKEN / TIMEOUT and REVIT_BRIDGE_CONFIRM_TTL. This
-host never sets them: started with ``uv run revit-bridge-web`` it uses the
-package's per-user data root (``revit_bridge.paths.data_root()``:
-%LOCALAPPDATA%/revit-bridge on Windows), the same directory the package's MCP
-server uses, so the tools saved on either side are the other's too. The image
-sets REVIT_BRIDGE_DATA_DIR=/app/data (the ./data volume); docker-compose.yml
-has a commented mount for sharing the machine's tool directory instead.
-
-The 0.1 slot variables (MAX_SLOTS, MCP_BRIDGE_REQUIRE_SLOT_TOKEN,
-MCP_BRIDGE_SLOT_TOKEN_*) are gone: a deployment that still sets one refuses to
-start rather than silently dropping what its operator meant to configure.
-"""
+"""Deployment settings and public runtime configuration."""
 from __future__ import annotations
 
 import hmac
@@ -111,7 +11,6 @@ from pathlib import Path
 from revit_bridge.revit.settings import env_flag
 
 from backend.config_file import ConfigError
-from backend.harness.profiles import AUTO, CHAT_MODES, REQUEST_MODES, ROLES, ROLES_ANALYST, SINGLE, Harness, load_harness
 
 DEFAULT_PORT = 7860
 DEFAULT_MAX_DEVICES = 20
@@ -155,28 +54,17 @@ class WebSettings:
     allow_browser_keys: bool = False
     llm_allow_http: bool = False
     # LLM_MAX_TOKENS: the output limit of every call whose models file entry sets no max_tokens
-    # (browser-set models included); None: backend.llm.DEFAULT_MAX_TOKENS.
+    # (browser-set models included); None: revit_harness.llm.DEFAULT_MAX_TOKENS.
     llm_max_tokens: int | None = None
     # The models file (backend.models_file): MODELS_FILE, or DATA_DIR/models.yml. Only a
     # file MODELS_FILE names must exist; at the default path it is optional.
     models_file: Path = Path("data") / MODELS_FILE_NAME
     models_file_explicit: bool = False
-    harness: Harness = field(default_factory=Harness)
-    # LLM_SINGLE_MODEL=1: the one model loop of the chat instead of the three roles.
-    single_model: bool = False
-    # With the roles: the planner's tools ("route" or "all", ROLES_PLANNER_TOOLS) and whether
-    # the analyst routes each message by default (ROLES_ANALYST off / on).
-    roles_planner_tools: str = "route"
-    roles_analyst: bool = False
     admin_password: str = ""
     max_devices: int = 0
     chat_rate_limit: int = DEFAULT_CHAT_RATE_LIMIT
-    capture_context: bool = True
-    auto_run: bool = True
     remote_mcp: bool = True
-    auto_run_max_steps: int = 8
     direct_run_limit: int = 10
-    auto_run_exclude: tuple[str, ...] = ("delete_elements", "delete_selected", "delete_elements_by_category")
     # Cloud-only variables a local host was given anyway (logged once at startup).
     unused_variables: tuple[str, ...] = ()
     # Inside the image (REVIT_BRIDGE_WEB_CONTAINER): connections arrive from Docker's
@@ -203,21 +91,10 @@ class WebSettings:
         host = env.get("HOST", "").strip() or DEFAULT_HOST[mode]
         data_dir = Path(env.get("DATA_DIR", "").strip() or "data")
         models_file = env.get("MODELS_FILE", "").strip()
-        harness_file = env.get("HARNESS_FILE", "").strip()
-        extra_names = [s.strip().casefold() for s in env.get("AUTO_RUN_EXCLUDE", "").split(",") if s.strip()]
-        if extra_names:
-            from revit_bridge.capabilities import ToolStore
-            unknown = set(extra_names) - {tool.name.casefold() for tool in ToolStore().list_tools()}
-            if unknown:
-                raise ConfigError("AUTO_RUN_EXCLUDE contains unknown tools: " + ", ".join(sorted(unknown)))
         settings = cls(
             mode=mode,
             remote_mcp=_choice(env.get("REMOTE_MCP"), "REMOTE_MCP", ("off", "on") if cloud else ("on", "off")) == "on",
-            capture_context=_choice(env.get("CAPTURE_CONTEXT"), "CAPTURE_CONTEXT", ("on", "off")) == "on",
-            auto_run=_choice(env.get("AUTO_RUN"), "AUTO_RUN", ("off", "on") if cloud else ("on", "off")) == "on",
-            auto_run_max_steps=_int(env.get("AUTO_RUN_MAX_STEPS"), 8, "AUTO_RUN_MAX_STEPS"),
             direct_run_limit=_int(env.get("DIRECT_RUN_LIMIT"), 10, "DIRECT_RUN_LIMIT"),
-            auto_run_exclude=tuple(dict.fromkeys((*cls.auto_run_exclude, *extra_names))),
             host=host,
             port=_int(env.get("PORT"), DEFAULT_PORT, "PORT"),
             cors_origins=tuple(
@@ -235,11 +112,6 @@ class WebSettings:
             llm_max_tokens=_max_tokens(env.get("LLM_MAX_TOKENS")),
             models_file=Path(models_file) if models_file else data_dir / MODELS_FILE_NAME,
             models_file_explicit=bool(models_file),
-            harness=load_harness(Path(harness_file) if harness_file else data_dir / "harness.yml",
-                                 explicit=bool(harness_file)),
-            single_model=env_flag("LLM_SINGLE_MODEL", env),
-            roles_planner_tools=_choice(env.get("ROLES_PLANNER_TOOLS"), "ROLES_PLANNER_TOOLS", ("route", "all")),
-            roles_analyst=_choice(env.get("ROLES_ANALYST"), "ROLES_ANALYST", ("off", "on")) == "on",
             admin_password=env.get("ADMIN_PASSWORD", "") if cloud else "",
             max_devices=_int(env.get("MAX_DEVICES"), DEFAULT_MAX_DEVICES, "MAX_DEVICES") if cloud else 0,
             chat_rate_limit=_int(env.get("CHAT_RATE_LIMIT"), DEFAULT_CHAT_RATE_LIMIT, "CHAT_RATE_LIMIT"),
@@ -257,8 +129,6 @@ class WebSettings:
         else:
             _refuse_local_settings(env)
             _refuse_exposed_local(env, settings.host)
-        if not 1 <= settings.auto_run_max_steps <= 20:
-            raise ConfigError("AUTO_RUN_MAX_STEPS must be from 1 to 20")
         if settings.direct_run_limit < 0:
             raise ConfigError("DIRECT_RUN_LIMIT must be non-negative")
         return settings
@@ -286,42 +156,13 @@ class WebSettings:
         return hmac.compare_digest(provided.encode(), self.admin_password.encode())
 
     @property
-    def chat_mode_default(self) -> str:
-        """The file's default profile, else the built-in selected by the environment."""
-        if self.harness.default is not None:
-            return self.harness.default
-        if self.single_model:
-            return SINGLE
-        return ROLES_ANALYST if self.roles_analyst else ROLES
-
-    def chat_modes(self, admin: bool) -> list[str]:
-        """The modes a caller may pick (``auto`` first): all profiles on a local host, and on a cloud
-        host for an admin-authenticated caller; ``auto`` alone for anyone else on a cloud host."""
-        return [*REQUEST_MODES, *self.harness.profiles] if admin or not self.cloud else [AUTO]
-
-    def resolve_chat_mode(self, requested: str | None, admin: bool) -> str:
-        """The mode a request runs in: the one it names, when this caller may pick it
-        (``chat_modes``); else - none named, ``auto``, or a visitor's choice on a cloud host,
-        which is ignored - the default."""
-        if requested is not None and requested != AUTO and requested in self.chat_modes(admin):
-            return requested
-        return self.chat_mode_default
-
-    @property
     def server_model_configured(self) -> bool:
         """The server's model runs without any browser setting. A key without a server
         URL is not that: the key never goes to an endpoint the browser names."""
         return bool(self.llm_base_url and self.llm_api_key and self.llm_model)
 
     def config_json(self, admin: bool = False) -> dict:
-        """What the SPA fetches at startup (``/config.json``); ``admin``: the request carried
-        the right ``X-Admin-Token`` (``chatModes`` lists every mode then, on a cloud host too).
-
-        Served by this backend the SPA is same-origin by construction, so
-        ``apiBase`` is always empty here. A split deployment (SPA on a static
-        host, API elsewhere) ships its own static ``config.json`` of the same
-        shape next to ``index.html``; see ``frontend/public/config.example.json``.
-        """
+        """Runtime settings for the SPA."""
         return {
             "apiBase": "",
             "wsBase": self.public_ws_base,
@@ -334,13 +175,6 @@ class WebSettings:
                 "serverModel": self.server_model_configured,
                 "admin": bool(self.admin_password),
                 "maxDevices": self.max_devices,
-                # Whether the default profile runs the roles.
-                "roles": self.harness.profile(self.chat_mode_default).base != SINGLE,
-                # the chat modes this caller may pick, and what auto runs here
-                "chatModes": self.chat_modes(admin),
-                "runModes": ["confirm", "auto"] if self.auto_run and (admin or not self.cloud) else ["confirm"],
-                "autoRun": {"max_steps": self.auto_run_max_steps, "excluded_tools": list(self.auto_run_exclude)},
-                "chatModeDefault": self.chat_mode_default,
                 # 0.1 names the pre-7.3 frontend still reads; they go with the connect page.
                 "slotTokenRequired": False,
                 "maxSlots": self.max_devices,
