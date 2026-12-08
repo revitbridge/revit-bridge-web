@@ -108,8 +108,8 @@ def revit_unreachable(exc: BaseException | None = None, **extra) -> ApiError:
 
 
 def install(app: FastAPI) -> None:
-    @app.exception_handler(ApiError)
-    async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
+    @app.exception_handler(HarnessError)
+    async def _api_error(request: Request, exc: HarnessError) -> JSONResponse:
         message = _SELECTION_MESSAGES.get(exc.payload["error"])
         language = request.headers.get("accept-language")
         if language and message:

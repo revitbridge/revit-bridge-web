@@ -38,6 +38,9 @@ RETIRED_VARIABLES = {
     "MCP_BRIDGE_SLOT_TOKEN": "",
 }
 
+REMOVED_CHAT_SETTINGS = ("HARNESS_FILE", "AUTO_RUN", "AUTO_RUN_MAX_STEPS", "AUTO_RUN_EXCLUDE",
+                         "LLM_SINGLE_MODEL", "ROLES_ANALYST", "ROLES_PLANNER_TOOLS")
+
 
 @dataclass(frozen=True)
 class WebSettings:
@@ -64,6 +67,7 @@ class WebSettings:
     max_devices: int = 0
     chat_rate_limit: int = DEFAULT_CHAT_RATE_LIMIT
     remote_mcp: bool = True
+    capture_context: bool = True
     direct_run_limit: int = 10
     # Cloud-only variables a local host was given anyway (logged once at startup).
     unused_variables: tuple[str, ...] = ()
@@ -94,6 +98,7 @@ class WebSettings:
         settings = cls(
             mode=mode,
             remote_mcp=_choice(env.get("REMOTE_MCP"), "REMOTE_MCP", ("off", "on") if cloud else ("on", "off")) == "on",
+            capture_context=_choice(env.get("CAPTURE_CONTEXT"), "CAPTURE_CONTEXT", ("on", "off")) == "on",
             direct_run_limit=_int(env.get("DIRECT_RUN_LIMIT"), 10, "DIRECT_RUN_LIMIT"),
             host=host,
             port=_int(env.get("PORT"), DEFAULT_PORT, "PORT"),

@@ -105,9 +105,9 @@ it('refreshes the chip on a stale send and attaches only the new identity', asyn
   await click('Send')
   expect(onSend).toHaveBeenLastCalledWith('Inspect', [], latest)
 })
-it('keeps the live selection out of a submitted form and reconciler option', async () => {
+it('keeps the live selection out of a submitted form', async () => {
   vi.spyOn(client, 'apiFetch').mockResolvedValue({ count: 5, stamp: 'walls', document_id: 'doc' })
-  const submit = vi.fn(), option = vi.fn()
+  const submit = vi.fn()
   const options = [{ label: 'North', value: 1 }, { label: 'South', value: 2 }]
   const q = { id: 'dir', text: 'Direction?', options, multiple: false, allow_other: false }
   render([{ role: 'assistant', content: '', form: { ask_id: 'q', questions: [q] } }],
@@ -117,8 +117,4 @@ it('keeps the live selection out of a submitted form and reconciler option', asy
   act(() => container.querySelector<HTMLInputElement>('input[type=radio]')!.click())
   act(() => container.querySelector<HTMLButtonElement>('form button')!.click())
   expect(submit.mock.calls[0]).toHaveLength(2)
-  render([{ role: 'assistant', content: '' }], { support: 'ready', questions: [{ ...q, param: 'dir', why: '' }],
-    questionMessage: 0, onAnswer: option })
-  await click('North')
-  expect(option.mock.calls[0]).toHaveLength(2)
 })

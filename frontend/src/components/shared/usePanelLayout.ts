@@ -12,11 +12,10 @@ export function useWidePanel() {
   return useSyncExternalStore(subscribe, wide, () => true)
 }
 
-export function useContextLayout(compare: boolean) {
-  const desktop = useWidePanel()
+export function useContextLayout() {
+  const docked = useWidePanel()
   const [rail, setRail] = useState(true)
   const [sheet, setSheet] = useState(false)
-  const docked = desktop && !compare
   return { docked, open: docked ? rail : sheet, toggle: () => docked ? setRail(!rail) : setSheet(!sheet),
     close: () => docked ? setRail(false) : setSheet(false) }
 }

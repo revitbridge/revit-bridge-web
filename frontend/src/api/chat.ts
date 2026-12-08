@@ -1,6 +1,5 @@
 import { apiStream } from './client'
 import { EXTRA_ROLES, ROLES } from '../config'
-import { serverReasons } from '../utils/errors'
 import { MAX_PICKS } from '../types/hostv2'
 import { uiText } from '../utils/strings'
 import { adminHeaders, llmHeaders } from '../store'
@@ -57,10 +56,22 @@ function traceEvent(event: string, parsed: unknown): HostEvent | null {
   }
 }
 
-export type ChatEvent =
-  | { type: 'session'; id: string }
-  | { type: 'token'; text: string }
-  | { type: 'error'; detail: string }
+const errorMessages = new Map([
+  ['revit_unreachable', 'Could not reach Revit.'],
+  ['invalid_spec', 'The task card is invalid.'],
+  ['not_ready', 'There is no ready card to confirm.'],
+  ['turn_in_progress', 'A turn is already in progress.'],
+  ['selection_changed', 'The selection changed. Select the elements again.'],
+  ['card_changed', 'The card changed. Review the current card.'],
+  ['images_disabled', 'Image input is disabled.'],
+  ['no_vision_model', 'No vision model is available.'],
+  ['unknown_element', 'The element could not be found.'],
+  ['too_many_elements', 'Attach at most 200 distinct elements per turn.'],
+])
+
+export function chatErrorMessage(code: unknown): string {
+  return uiText((typeof code === 'string' && errorMessages.get(code)) || 'The turn could not be completed.')
+}
 
 /* One SSE block ("event: x\ndata: y" or just "data: y") to an event; null for a blank,
    comment or malformed block. Pure, so it is unit-tested without fetch. */
@@ -77,7 +88,7 @@ export function parseSseFrame(frame: string): HostEvent | null {
   if (data.trim() === '[DONE]' || event === 'done') return { type: 'done' }
   let parsed: unknown
   try { parsed = JSON.parse(data) } catch { parsed = undefined }
-  if (event === 'error') return { type: 'error', detail: errorDetail(parsed, data) }
+  if (event === 'error') return { type: 'error', detail: chatErrorMessage(isRecord(parsed) && parsed.code) }
   if ((event === 'context' || event === 'look') && isRecord(parsed)) return { type: event, data: parsed }
   if (event === 'spec') {
     if (!isRecord(parsed) || !isRecord(parsed.spec)) return null
@@ -113,18 +124,6 @@ export function parseSseFrame(frame: string): HostEvent | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/* error.detail: message, then error, then the raw text (the bridge's {error, message?}
-   bodies and the chat's {detail} frames both land here). */
-function errorDetail(parsed: unknown, raw: string): string {
-  if (isRecord(parsed)) {
-    const reasons = serverReasons(parsed)
-    if (reasons.length) return reasons.join('\n')
-    if (typeof parsed.error === 'string' && parsed.error) return parsed.error
-  }
-  if (typeof parsed === 'string' && parsed) return parsed
-  return raw
 }
 
 async function* sseFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
@@ -163,16 +162,5 @@ async function* streamEvents(path: string, body: unknown, signal?: AbortSignal):
     if (!event) continue
     yield event
     if (event.type === 'done') return
-  }
-}
-
-/* The text-only view: what the 0.1 Task page consumes. */
-export async function* chatStream(
-  message: string,
-  sessionId: string,
-  signal?: AbortSignal,
-): AsyncGenerator<ChatEvent> {
-  for await (const event of chatEvents({ message, session_id: sessionId || null }, signal)) {
-    if (event.type === 'session' || event.type === 'token' || event.type === 'error') yield event
   }
 }

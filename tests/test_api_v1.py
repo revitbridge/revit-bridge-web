@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastapi.testclient import TestClient
+from revit_harness.errors import ApiError as HarnessError
 
 from revit_bridge import execution
 
@@ -243,6 +245,33 @@ def test_confirm_issues_a_host_ui_token(client):
 
     unparsable = client.post(f"{B}/spec/confirm", json={"spec": {"task": "x"}})
     assert unparsable.status_code == 422 and unparsable.json()["errors"][0]["code"] == "invalid_spec"
+
+
+@pytest.mark.parametrize("label", ["app", "auto-run", "mcp", "cli", "bench"])
+def test_workbench_refuses_reserved_confirmer_labels(client, label):
+    spec = spec_for("create_wall", **WALL)
+    for suffix in ("", ":web", "-worker"):
+        reply = client.post(B + "/spec/confirm", json={"spec": spec, "confirmed_by": f" Designer:{label.upper()}{suffix} "})
+        assert reply.status_code == 422 and reply.json()["error"] == "invalid_args"
+    assert client.post(B + "/spec/confirm", json={"spec": spec, "confirmed_by": f"designer:{label}smith"}).is_success
+
+
+def test_workbench_cannot_confirm_chat_mention_evidence(client):
+    spec = spec_for("create_wall", **WALL)
+    spec["parameters"][0].update(source="tool", evidence=" Mention:level#1")
+    reply = client.post(B + "/spec/confirm", json={"spec": spec})
+    assert reply.status_code == 422 and reply.json()["error"] == "invalid_spec"
+    assert [(e["code"], e["param"]) for e in reply.json()["errors"]] == [("unknown_mention", "level_name")]
+
+
+def test_harness_error_escaping_route_keeps_status_and_payload(client, monkeypatch):
+    def fail(**kwargs):
+        raise HarnessError(409, "card_changed", "Review the new card.", revision=2)
+
+    monkeypatch.setattr(bridge_module, "list_packs", fail)
+    reply = client.get(B + "/tools")
+    assert reply.status_code == 409
+    assert reply.json() == {"error": "card_changed", "message": "Review the new card.", "revision": 2}
 
 
 def test_confirm_is_rate_limited_per_address(make_client, env, tmp_path):

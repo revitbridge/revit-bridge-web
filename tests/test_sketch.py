@@ -216,7 +216,8 @@ def test_the_sketch_routes_are_rate_limited_like_confirm(plan_view, client, monk
 
 
 
-def test_chat_forwards_points_in_mm_and_byte_free_image_metadata(local_env, make_client, plan_view, model, caplog, tmp_path):
+@pytest.mark.parametrize("images", [True, False])
+def test_chat_forwards_points_in_mm_and_byte_free_image_metadata(local_env, make_client, plan_view, model, caplog, tmp_path, images):
     from tests.test_chat import start
     from tests.test_deploy_mode import LOCAL
     from backend.log_store import get_log_store
@@ -224,6 +225,8 @@ def test_chat_forwards_points_in_mm_and_byte_free_image_metadata(local_env, make
     write_models(tmp_path, ONE_MODEL.replace("api_key_env:", "vision: true, api_key_env:"))
     local_env.setenv("W5A_FAKE_MAIN_KEY", "fixture-vision")
     local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    if not images:
+        local_env.setenv("CAPTURE_CONTEXT", "off")
     with make_client(**LOCAL) as client:
         shot = capture(client)
         sketch = {"capture_id": shot["capture_id"], "strokes": [STROKE]}
@@ -231,10 +234,21 @@ def test_chat_forwards_points_in_mm_and_byte_free_image_metadata(local_env, make
         model.turns.append(text_turn("I see the line"))
         sid, frames = start(client, "Check my sketch", headers={}, sketch={**sketch, "image": PICTURE})
         metadata, = events(frames, "context")
-        assert "image" in str(metadata) and "points" in str(metadata)
+        assert ("image" in metadata["counts"]) == images and "points" in metadata["counts"]
         prompt = json.dumps(model.requests[-1]["messages"])
-        assert "data:image/png;base64," + PICTURE in prompt
+        assert (PICTURE in prompt) == images
         for point in resolved["lines"][0]["points"]:
             assert str(point["x"]) in prompt and str(point["y"]) in prompt
         store = get_log_store()
         assert PICTURE not in str(frames) + str(store.query()) + str(store.calls_of_session(sid)) + caplog.text
+
+
+@pytest.mark.parametrize("image", [base64.b64encode(b"GIF89a" + bytes(40)).decode(), png(1600, 801)])
+def test_chat_refuses_non_png_or_wrong_dimensions(local_env, make_client, plan_view, model, image):
+    from tests.test_deploy_mode import LOCAL
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        sketch = {"capture_id": capture(client)["capture_id"], "strokes": [STROKE], "image": image}
+        reply = client.post("/api/chat", headers=HEADERS, json={"message": "Inspect", "sketch": sketch})
+    assert reply.status_code == 422 and reply.json()["error"] == "invalid_args"
+    assert image not in reply.text and not model.requests

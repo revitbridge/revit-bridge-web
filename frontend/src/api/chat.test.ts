@@ -51,11 +51,26 @@ describe('parseSseFrame', () => {
     expect(parseSseFrame(`event: execution\ndata: ${JSON.stringify(execution)}`)).toEqual({ type: 'execution', execution })
   })
 
-  it('reads error frames: message, then error, then detail, then the raw text', () => {
-    expect(parseSseFrame('event: error\ndata: {"error": "rate_limited", "message": "slow down"}')).toEqual({ type: 'error', detail: 'slow down' })
-    expect(parseSseFrame('event: error\ndata: {"error": "revit_unreachable"}')).toEqual({ type: 'error', detail: 'revit_unreachable' })
-    expect(parseSseFrame('event: error\ndata: {"detail": "Model endpoint returned HTTP 401"}')).toEqual({ type: 'error', detail: 'Model endpoint returned HTTP 401' })
-    expect(parseSseFrame('event: error\ndata: not json')).toEqual({ type: 'error', detail: 'not json' })
+  it.each([
+    ['revit_unreachable', 'Could not reach Revit.'],
+    ['invalid_spec', 'The task card is invalid.'],
+    ['not_ready', 'There is no ready card to confirm.'],
+    ['turn_in_progress', 'A turn is already in progress.'],
+    ['selection_changed', 'The selection changed. Select the elements again.'],
+    ['card_changed', 'The card changed. Review the current card.'],
+    ['images_disabled', 'Image input is disabled.'],
+    ['no_vision_model', 'No vision model is available.'],
+    ['unknown_element', 'The element could not be found.'],
+    ['other_code', 'The turn could not be completed.'],
+    [undefined, 'The turn could not be completed.'],
+  ])('localizes the error code %s without showing internal detail', (code, message) => {
+    const frame = 'event: error\ndata: ' + JSON.stringify({ detail: 'provider diagnostic', code })
+    try {
+      vi.stubGlobal('navigator', { languages: ['en'] })
+      expect(parseSseFrame(frame)).toEqual({ type: 'error', detail: message })
+      vi.stubGlobal('navigator', { languages: ['zh'] })
+      expect(parseSseFrame(frame)).toMatchObject({ type: 'error', detail: expect.stringMatching(/[\u3400-\u9fff]/) })
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('ends on done and ignores blank, comment and malformed frames', () => {

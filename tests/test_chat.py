@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import json
 
 import pytest
+import httpx
+from revit_harness.errors import ApiError as HarnessError
 
 from backend.api import bridge, chat as chat_api
 from backend.chat_service import Scopes, WebModels, model_request
@@ -93,6 +96,14 @@ def test_local_service_worker_inherits_request_and_logs_usage(local_chat, model,
     original = WebModels.resolve
     seen = []
     caller = []
+    after_response = []
+    dispatch = local_chat.app.middleware_stack
+
+    async def observe_cleanup(scope, receive, send):
+        await dispatch(scope, receive, send)
+        after_response.append((asyncio.current_task(), model_request.get(None)))
+
+    monkeypatch.setattr(local_chat.app, "middleware_stack", observe_cleanup)
     prepare = chat_api.planner
     async def remember_caller():
         caller.append(asyncio.current_task())
@@ -112,7 +123,7 @@ def test_local_service_worker_inherits_request_and_logs_usage(local_chat, model,
     assert len(rows) == 1 and rows[0]["run_label"] == "local-test"
     assert HEADERS["X-LLM-Key"] not in repr((frames, rows, caplog.text))
     assert caller and all(task is not caller[0] for task, _, _ in seen)
-    assert model_request.get(None) is None
+    assert after_response == [(caller[0], None)]
 
 
 def test_cloud_devices_cannot_share_threads_cards_or_execution(client, model):
@@ -222,6 +233,127 @@ def test_browser_password_in_provider_reply_is_safe(local_chat, model, caplog):
     sid = result.headers["x-session-id"]
     store = get_log_store()
     assert key not in result.text + caplog.text + repr(store.calls_of_session(sid)) + repr(store.query())
+
+
+@pytest.mark.parametrize("header", ["X-LLM-Model", "X-LLM-Base-Url"])
+def test_browser_key_in_model_headers_is_refused(local_chat, model, header):
+    key = HEADERS["X-LLM-Key"]
+    headers = {**HEADERS, header: HEADERS[header] + "/" + key}
+    resp = local_chat.post("/api/chat", json={"message": "Read"}, headers=headers)
+    assert (resp.status_code, resp.json()) == (400, {"error": "invalid_args",
+        "message": "Model names and endpoints must not contain the API key."})
+    assert key not in resp.text and not model.requests
+    store = get_log_store()
+    assert store.query()["items"] == []
+    with closing(store._conn()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM llm_calls").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("agent", ["fixture-browser", "browser/" + HEADERS["X-LLM-Key"]])
+def test_interaction_redacts_user_input_and_records_agent(local_chat, model, agent):
+    key = HEADERS["X-LLM-Key"]
+    model.turns.append(text_turn("Acknowledged"))
+    sid, frames = start(local_chat, "Message containing " + key, {**HEADERS, "User-Agent": agent})
+    store = get_log_store()
+    row, = store.query()["items"]
+    assert row["user_input"] == "[redacted]"
+    assert row["user_agent"] == ("[redacted]" if key in agent else agent)
+    assert key not in repr((frames, row, store.calls_of_session(sid)))
+
+
+def test_chat_reports_model_errors_as_an_sse_event(local_chat, model):
+    model.transport = httpx.MockTransport(lambda _: httpx.Response(401, text="private provider diagnostic"))
+    resp = local_chat.post("/api/chat", json={"message": "Read"}, headers=HEADERS)
+    frames = sse(resp.text)
+    assert resp.status_code == 200 and [name for name, _ in frames] == ["stage", "stage", "error", "done"]
+    detail = "Model endpoint returned HTTP 401"
+    assert events(frames, "error") == [{"detail": detail, "code": "turn_error"}]
+    store = get_log_store()
+    row, = store.query()["items"]
+    assert row["status"] == "error: " + detail and row["assistant_output"] == ""
+    assert store.stats()["total"] == store.stats()["errors"] == 1
+
+
+def test_idle_scope_keeps_pending_card_for_two_hours(local_chat, model, monkeypatch):
+    from backend import chat_service
+    monkeypatch.setattr(chat_service, "monotonic", lambda: 0)
+    propose(model, "Roof")
+    sid, frames = start(local_chat, "Create level Roof at 6000 mm")
+    assert events(frames, "spec")[0]["reconcile"]["ready"]
+    monkeypatch.setattr(chat_service, "monotonic", lambda: 7199)
+    assert decide(local_chat, sid, "decline", HEADERS).status_code == 200
+
+
+@pytest.mark.parametrize("approval", [False, True])
+def test_expired_session_returns_unknown_session(local_chat, model, approval):
+    model.turns.append(text_turn("Hello"))
+    sid, _ = start(local_chat, "Hi")
+    local_chat.app.state.chat_scopes.entries.clear()
+    resp = (decide(local_chat, sid, "approve", HEADERS) if approval else
+            local_chat.post("/api/chat", headers=HEADERS, json={"message": "Continue", "session_id": sid}))
+    assert resp.status_code == 404 and resp.json()["error"] == "unknown_session"
+
+
+@pytest.mark.parametrize("source,field", [("error", "code"), ("error", "error"), ("exception", "error"),
+                                         ("turn_completed", "code"), ("turn_completed", "refusal")])
+@pytest.mark.parametrize("code", ["card_changed", "a" * 64, "a" * 65, "bad-code", "BAD", [], "ok\n"])
+def test_wire_projects_only_a_short_machine_code(source, field, code):
+    async def frames():
+        if source == "exception":
+            raise HarnessError(409, code, "private-message")
+        yield {"event": source, "data": {field: code, "state": "error", "detail": "Event detail",
+                                         "text": "private-report", "extra": "private-extra"}}
+
+    async def collect():
+        return sse("".join([chunk async for chunk in chat_api.wire(frames())]))
+
+    expected = {"detail": "Event detail" if source == "error" else "The turn could not be completed."}
+    if code in ("card_changed", "a" * 64):
+        expected["code"] = code
+    assert asyncio.run(collect()) == [("error", expected), ("done", None)]
+
+
+@pytest.mark.parametrize("event,detail,code", [
+    ({"detail": "Provider failure"}, "Provider failure", "turn_error"),
+    ({"detail": "Invalid card", "error": "invalid_spec"}, "Invalid card", "invalid_spec"),
+    ({"detail": "invalid_spec", "error": "invalid_spec"}, "The turn could not be completed.", "invalid_spec"),
+])
+def test_error_and_terminal_snapshot_produce_one_failure(event, detail, code):
+    async def frames():
+        yield {"event": "error", "data": event}
+        yield {"event": "turn_completed", "data": {"state": "error", "code": "turn_error", "text": "private-report"}}
+
+    async def collect():
+        return sse("".join([chunk async for chunk in chat_api.wire(frames())]))
+
+    assert asyncio.run(collect()) == [("error", {"detail": detail, "code": code}), ("done", None)]
+
+
+def test_selection_omission_reaches_page_if_harness_fails_before_context():
+    async def frames():
+        yield {"event": "turn_completed", "data": {"state": "error", "code": "revit_unreachable"}}
+
+    async def collect():
+        return sse("".join([chunk async for chunk in chat_api.wire(frames(), selection_omitted=True)]))
+
+    assert asyncio.run(collect()) == [("context", {"selection_omitted": True}),
+        ("error", {"detail": "The turn could not be completed.", "code": "revit_unreachable"}), ("done", None)]
+
+
+def test_unexpected_stream_exception_is_logged_and_generic(local_chat, model, monkeypatch, caplog):
+    from revit_harness.service import Service
+    message = "Private request text"
+    key = HEADERS["X-LLM-Key"]
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError(message + key)
+        yield  # make this a stream
+
+    monkeypatch.setattr(Service, "turn_start", broken)
+    resp = local_chat.post("/api/chat", headers=HEADERS, json={"message": message})
+    assert sse(resp.text) == [("error", {"detail": "The turn could not be completed."}), ("done", None)]
+    assert any(r.name == chat_api.__name__ and r.exc_info for r in caplog.records)
+    assert message not in caplog.text and key not in caplog.text
 
 
 def test_questions_and_answers_are_owned_by_thread(local_chat, model):

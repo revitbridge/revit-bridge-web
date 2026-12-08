@@ -1,6 +1,6 @@
 /* Shared API types (mirrors docs/api-v1.json). */
 
-import type { Mention, MentionItem, StageEvent, ToolEvent, TraceEvent, UsageEvent } from './hostv2'
+import type { Mention, StageEvent, ToolEvent, TraceEvent, UsageEvent } from './hostv2'
 
 export interface RevitHealthResponse {
   selection_state_supported?: boolean | null
@@ -172,7 +172,6 @@ export interface ChatMessage {
   look?: Record<string, unknown>
   sketch?: { image: string; view_name: string; lines: number }   // the sketch sent with a user message
   currentSelection?: number
-  selectionOmissions?: Record<string, number>
   continuesTurn?: boolean
   form?: DesignerForm
   answered?: 'form' | 'text' | 'replaced' | 'invalid' | 'execution'
@@ -182,14 +181,8 @@ export interface ChatMessage {
   mentions?: SentMention[]              // user: the model items picked in it, with what the host found
 }
 
-/* A pick in a sent message. status: 'pending' until the turn's mentions event says more;
-   'resolved' (checked against the model: the model got it), 'not_found' and 'invalid'
-   (not sent to the model; reason as the host gave it), 'unresolved' (the model could not
-   be asked, e.g. Revit was not connected; not sent either). */
-export type MentionStatus = 'pending' | 'resolved' | 'not_found' | 'invalid' | 'unresolved'
 export interface SentMention extends Mention {
-  status: MentionStatus
-  reason?: string
+  status: 'pending' | 'resolved'
 }
 
 /* A pick as POST /api/chat takes it: the kind and the element id (the host also takes a
@@ -198,23 +191,6 @@ export interface MentionRef {
   document_id?: string
   kind: string
   id: number
-}
-
-/* One pick the host could not use (event: mentions): as the request named it, and why. */
-export interface MentionProblem {
-  kind: string | null
-  id: unknown
-  reason: string
-}
-
-/* event: mentions - the turn's first frame when the message carried picks. */
-export interface MentionReport {
-  current_selection?: {count: number; document_id: string; omitted?: Record<string, number>}
-  resolved: (MentionItem & Record<string, unknown>)[]
-  not_found: MentionProblem[]
-  invalid: MentionProblem[]
-  unresolved: MentionProblem[]
-  warnings?: string[]
 }
 
 /* -- the host loop (POST /api/chat), spec 10.10 ------------------------------------ */

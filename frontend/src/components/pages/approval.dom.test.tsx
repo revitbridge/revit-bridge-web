@@ -19,7 +19,7 @@ it.each(['Confirm', 'Decline'])('posts %s on the thread and renders its SSE resp
     calls.push([url, JSON.parse(String(init?.body))])
     const spec = { task: 'Roof', action: { kind: 'run_tool', tool: 'create_level' }, parameters: [], interpretations: [] }
     const body = url === '/api/chat'
-      ? frames('spec', { card: 'Create Roof', spec, reconcile: { ready: true }, errors: [] })
+      ? frames('context', { selection_omitted: true }) + frames('spec', { card: 'Create Roof', spec, reconcile: { ready: true }, errors: [] })
       : label === 'Confirm'
         ? frames('execution', { success: true, tool: 'create_level', evidence_id: 'proof-1' }) + 'data: "Roof created."\n\n'
         : ''
@@ -33,6 +33,7 @@ it.each(['Confirm', 'Decline'])('posts %s on the thread and renders its SSE resp
     await act(async () => button('Send')!.click())
     expect(calls).toHaveLength(1)
     expect(node.textContent).toContain('Create Roof')
+    expect(node.textContent).toContain('The current Revit selection could not be read and was omitted.')
     await act(async () => button(label)!.click())
     expect(calls[1]).toEqual(['/api/chat/thread-1/approval', { decision: label === 'Confirm' ? 'approve' : 'decline' }])
     expect(calls).toHaveLength(2)

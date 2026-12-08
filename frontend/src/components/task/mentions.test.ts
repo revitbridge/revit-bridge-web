@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, MentionReport, SentMention } from '../../types/api'
 import type { Mention } from '../../types/hostv2'
 import { MentionController } from '../hostv2/mention/controller'
 import {
-  distinctMentions, fetchMentionCandidates, MAX_PICKS, MENTION_TIMEOUT_MS, mentionNote, mentionRefs, pendingMentions,
-  TIMEOUT_MESSAGE, tooManyPicks, unavailableInInput, unavailableMentions, withReport,
+  distinctMentions, fetchMentionCandidates, MAX_PICKS, MENTION_TIMEOUT_MS, mentionRefs, pendingMentions,
+  TIMEOUT_MESSAGE, tooManyPicks,
 } from './mentions'
 
 const f2: Mention = { kind: 'level', id: 312, name: 'F2' }
 const wall: Mention = { kind: 'type', id: 401, name: 'Generic - 200mm' }
-const mep: Mention = { kind: 'link', id: 502, name: 'MEP.rvt' }
 const levels = { kind: 'level', items: [{ kind: 'level', id: 312, name: 'F2', label: 'F2', detail: '3000 mm' }], total: 1, truncated: false }
 
 type Call = { url: string; init: RequestInit }
@@ -109,52 +107,5 @@ describe('the picks of a message', () => {
     expect(tooManyPicks([...many(MAX_PICKS), ...many(MAX_PICKS)])).toBeNull()     // the same 20 twice
     expect(tooManyPicks(many(MAX_PICKS + 1))).toBe(
       'This message picks 21 model items; at most 20 can go with one message. Remove some tags, then send.')
-  })
-
-  it('take what the mentions event says about each, by kind and id', () => {
-    const report: MentionReport = {
-      resolved: [{ kind: 'level', id: 312, name: 'F2', label: 'F2', detail: '3000 mm', elevation_mm: 3000 }],
-      not_found: [{ kind: 'link', id: 502, reason: 'not_loaded' }],
-      invalid: [{ kind: 'type', id: 401, reason: 'invalid' }],
-      unresolved: [],
-    }
-    const other: Mention = { kind: 'level', id: 999, name: 'F9' }
-    expect(withReport(pendingMentions([f2, mep, wall, other]), report)).toEqual([
-      { ...f2, status: 'resolved', reason: undefined },
-      { ...mep, status: 'not_found', reason: 'not_loaded' },
-      { ...wall, status: 'invalid', reason: 'invalid' },
-      { ...other, status: 'pending' },                       // nothing said about it: as it was
-    ])
-    const down: MentionReport = { resolved: [], not_found: [], invalid: [],
-      unresolved: [{ kind: 'level', id: 312, reason: 'revit_unreachable' }] }
-    expect(withReport(pendingMentions([f2]), down)).toEqual([{ ...f2, status: 'unresolved', reason: 'revit_unreachable' }])
-  })
-
-  it('found gone or not valid are marked in the input; checked again later, they are not', () => {
-    const sent = (...mentions: SentMention[]): ChatMessage => ({ role: 'user', content: 'x', mentions })
-    const messages: ChatMessage[] = [
-      sent({ ...f2, status: 'resolved' }, { ...mep, status: 'not_found', reason: 'not_loaded' }),
-      { role: 'assistant', content: 'ok' },
-      sent({ ...wall, status: 'invalid' }, { ...f2, status: 'unresolved', reason: 'revit_unreachable' }),
-    ]
-    expect(unavailableMentions(messages)).toEqual([mep, wall])
-    messages.push(sent({ ...mep, status: 'resolved' }), sent({ ...wall, status: 'pending' }))
-    expect(unavailableMentions(messages)).toEqual([wall])   // a pending pick says nothing yet
-    expect(unavailableMentions([])).toEqual([])
-    // The input marks only those of them that are in it now.
-    expect(unavailableInInput(messages, [f2, wall])).toEqual([wall])
-    expect(unavailableInInput(messages, [f2])).toEqual([])
-  })
-
-  it('read on their chips as what happened to them', () => {
-    expect(mentionNote({ ...f2, status: 'resolved' })).toBe('checked against the model')
-    expect(mentionNote({ ...mep, status: 'not_found', reason: 'not_loaded' })).toBe('not used: not loaded')
-    expect(mentionNote({ ...wall, status: 'invalid', reason: 'invalid' })).toBe('not used: not a model item')
-    expect(mentionNote({ ...f2, status: 'unresolved', reason: 'revit_unreachable' })).toBe('not checked: revit unreachable')
-    expect(mentionNote({ ...f2, status: 'pending' })).toBe('not checked yet')
-    vi.stubGlobal('navigator', { languages: ['zh-CN'] })
-    expect(mentionNote({ ...mep, status: 'not_found', reason: 'not_loaded' })).toBe('未使用：链接尚未加载')
-    expect(mentionNote({ ...f2, status: 'not_found' })).toBe('未使用：模型中找不到此项')
-    expect(mentionNote({ ...f2, status: 'not_found', reason: 'new_reason' })).toBe('未使用：new_reason')
   })
 })

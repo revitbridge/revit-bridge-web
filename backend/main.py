@@ -29,7 +29,7 @@ from revit_bridge.capabilities import ToolStore
 from backend.api import bridge, chat, errors, logs, skills, usage
 from backend.api.settings import ModelSettingsCacheControl, router as model_settings_router
 from backend.chat_service import Scopes
-from backend.config import CLOUD_ONLY_VARIABLES, ConfigError, WebSettings, get_settings, reset_settings
+from backend.config import CLOUD_ONLY_VARIABLES, REMOVED_CHAT_SETTINGS, ConfigError, WebSettings, get_settings, reset_settings
 from backend.localguard import LocalModeGuard, host_names_for, with_frame_policy
 from backend.model_endpoint import BROWSER_KEYS_DISABLED, HEADER_KEY
 from backend.models_file import config_features, get_models, log_models
@@ -187,7 +187,10 @@ def own_capabilities_dir(user_dir: Path, settings: WebSettings) -> bool:
 
 
 def log_deploy_mode(settings: WebSettings) -> None:
-    """One line for the mode, one per cloud-only variable a local host was given anyway."""
+    """Report deployment settings once when the host starts."""
+    ignored = [name for name in REMOVED_CHAT_SETTINGS if name in os.environ]
+    if ignored:
+        _log.warning("Removed chat settings ignored: %s", ", ".join(ignored))
     if settings.cloud:
         _log.info("deploy mode: cloud - device relay, pairing and the admin password are on")
         if settings.remote_mcp:

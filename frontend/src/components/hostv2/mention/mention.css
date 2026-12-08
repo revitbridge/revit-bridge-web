@@ -36,7 +36,6 @@
 }
 .mention-textarea::placeholder { color: var(--faint); opacity: 1; }
 .mention-tag { color: var(--accent); background: var(--bg3); border-radius: 3px; box-shadow: inset 0 -1px var(--accent); }
-.mention-tag.is-invalid { color: var(--danger); box-shadow: inset 0 -2px var(--danger); text-decoration: line-through; }
 .mention-input.is-disabled { opacity: .65; }
 .mention-hint { margin-top: var(--s2); font-size: var(--sm); color: var(--faint); overflow-wrap: anywhere; }
 .mention-invalid-note, .mention-error { color: var(--danger); }

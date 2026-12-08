@@ -38,6 +38,8 @@ function Conversation({ initialTool, events, support, device }: Props & { device
             <button className="btn-primary" disabled={state.streaming} onClick={() => void flow.decide('approve')}>{uiText('Confirm')}</button>
             <button disabled={state.streaming} onClick={() => void flow.decide('decline')}>{uiText('Decline')}</button></div>}</section>,
         message.receipt && <ExecutionView key="execution" execution={message.receipt} />,
+        message.attachment?.selection_omitted === true && <p key="selection" role="status">
+          {uiText('The current Revit selection could not be read and was omitted.')}</p>,
         ...[message.attachment, message.look].map((data, i) => data && <details key={i}><summary>{uiText(i ? 'View' : 'Attached context')}</summary><pre>{JSON.stringify(data, null, 2)}</pre></details>),
       ]
     }}

@@ -8,7 +8,14 @@ from revit_bridge.snapshot.query import RevitQueryError
 
 from backend.api import bridge
 from backend.api.errors import ApiError
+from backend.config import get_settings
 from backend.sketches import MAX_IMAGE_BYTES, checked_png
+
+MAX_ELEMENT_IDS = 200
+
+
+def images_may_leave_host() -> bool:
+    return get_settings().capture_context
 
 
 class ChatMention(BaseModel):
@@ -28,14 +35,15 @@ class ChatSketch(bridge.SketchStrokes):
     image: str | None = Field(default=None, max_length=4 * ((MAX_IMAGE_BYTES + 2) // 3))
 
 
-async def selection_items(observed, client):
+async def selection_items(observed):
+    client = await bridge.get_revit_client()
     owner = bridge.device_selection()
     generation = owner.generation
     current = await owner.verify(client, observed)
     if not owner.designer(current):
         return [], []
     executor = RevitQueryExecutor(client)
-    if current.count > 200:
+    if current.count > MAX_ELEMENT_IDS:
         # A bounded raw summary keeps an ordinary message usable with a large selection.
         return [], [{"type": "text", "text": f"Current selection: {current.count} elements. No IDs attached."}]
     ids = []
@@ -54,11 +62,11 @@ async def selection_items(observed, client):
     return ids, []
 
 
-async def pick_items(mentions, observed):
-    client = await bridge.get_revit_client()
-    ids, context = await selection_items(observed, client) if observed else ([], [])
+async def pick_items(mentions):
+    ids = []
     items = []
     if mentions:
+        client = await bridge.get_revit_client()
         wanted = [{"kind": pick.kind, "id": pick.id} for pick in mentions]
         report = await resolve_mentions(RevitQueryExecutor(client), wanted)
         if report.get("not_found"):
@@ -72,21 +80,38 @@ async def pick_items(mentions, observed):
                 ids.append(pick.id)
             else:
                 items.append(f"{pick.kind}: {row.get('label') or row.get('name') or pick.id}")
-    if ids:
-        context.append({"type": "elements", "ids": list(dict.fromkeys(ids))})
-    if items:
-        context.append({"type": "text", "text": "\n".join(items)})
-    return context
+    return ids, items
 
 
 async def context_items(request):
     context = []
-    if request.mentions or request.current_selection:
+    selection_omitted = False
+    deadline = asyncio.get_running_loop().time() + 15
+    try:
+        async with asyncio.timeout_at(deadline):
+            picked, items = await pick_items(request.mentions)
+    except (OSError, RevitQueryError):
+        raise ApiError(503, "selection_unavailable") from None
+    selected = []
+    if request.current_selection:
         try:
-            async with asyncio.timeout(15):
-                context = await pick_items(request.mentions, request.current_selection)
+            async with asyncio.timeout_at(deadline):
+                selected, context = await selection_items(request.current_selection)
+        except ApiError as exc:
+            if exc.status not in (503, 504):
+                raise
+            selection_omitted = True
         except (OSError, RevitQueryError):
-            raise ApiError(503, "selection_unavailable") from None
+            selection_omitted = True
+    if selection_omitted:
+        items.append("The current Revit selection could not be read and was omitted.")
+    ids = list(dict.fromkeys([*selected, *picked]))
+    if len(ids) > MAX_ELEMENT_IDS:
+        raise ApiError(422, "too_many_elements", "Attach at most 200 distinct elements per turn.")
+    if ids:
+        context.append({"type": "elements", "ids": ids})
+    if items:
+        context.append({"type": "text", "text": "\n".join(items)})
     if sketch := request.sketch:
         capture, drawn = await bridge.resolved_sketch(sketch.capture_id, sketch.strokes, sketch.level)
         elevation = drawn["elevation_mm"]
@@ -94,10 +119,10 @@ async def context_items(request):
             points = [[p["x"], p["y"], elevation] if elevation is not None else [p["x"], p["y"]]
                       for p in line["points"]]
             context.append({"type": "points", "unit": "mm", "view": drawn["view_name"], "points": points})
-        if sketch.image is not None:
+        if images_may_leave_host() and sketch.image is not None:
             try:
                 data = checked_png(sketch.image, capture.width, capture.height)
             except ValueError as exc:
                 raise ApiError(422, "invalid_args", str(exc)) from None
             context.append({"type": "image", "media_type": "image/png", "data": data})
-    return context
+    return context, selection_omitted

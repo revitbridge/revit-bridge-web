@@ -90,7 +90,7 @@ class Scope:
 
 class Scopes:
     """Leases cover the whole HTTP response, including producer cleanup on disconnect."""
-    def __init__(self, cap=64, idle_seconds=1800):
+    def __init__(self, cap=64, idle_seconds=7200):
         self.cap = cap
         self.idle_seconds = idle_seconds
         self.entries: dict[str | None, Scope] = {}

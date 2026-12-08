@@ -1101,6 +1101,9 @@ async def reconcile_spec(req: ReconcileRequest):
              responses=responses(403, 409, 422, 429, 503, 504))
 async def confirm_spec(req: ConfirmRequest):
     """Validate a workbench spec and issue its single-use, scoped confirmation."""
+    confirmer = req.confirmed_by.strip() or "designer"
+    if re.match(r"designer:(?:app|auto-run|mcp|cli|bench)(?:$|[:-])", confirmer.casefold()):
+        raise ApiError(422, "invalid_args", "This confirmation identity belongs to another channel.")
     store = ToolStore()
     try:
         spec = TaskSpec.model_validate(req.spec)
@@ -1108,9 +1111,11 @@ async def confirm_spec(req: ConfirmRequest):
         raise ApiError(422, "invalid_spec", errors=[{"code": "invalid_spec", "param": None, "message": str(exc)}]) from None
     pack = pack_for(spec, store)
     errors = validate_spec(spec, pack)
-    if errors:
-        raise ApiError(422, "invalid_spec", errors=[e.model_dump() for e in errors])
-    conf = await run_in_threadpool(get_gate().issue, spec, confirmed_by=req.confirmed_by.strip() or "designer",
+    pick_errors = [{"code": "unknown_mention", "param": p.name, "message": "A workbench confirmation cannot verify chat picks."}
+                   for p in spec.parameters if (p.evidence or "").strip().casefold().startswith("mention")]
+    if errors or pick_errors:
+        raise ApiError(422, "invalid_spec", errors=[e.model_dump() for e in errors] + pick_errors)
+    conf = await run_in_threadpool(get_gate().issue, spec, confirmed_by=confirmer,
                                    channel=CONFIRM_CHANNEL, scope=current_scope())
     return {"token": conf.token, "spec_hash": conf.spec_hash, "expires_at": conf.expires_at, "card": spec.card()}
 

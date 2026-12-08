@@ -9,6 +9,19 @@ from backend.config import ConfigError, WebSettings
 CLOUD = {"DEPLOY_MODE": "cloud", "ADMIN_PASSWORD": "hunter2"}
 
 
+def test_startup_names_all_ignored_chat_settings_once(env, make_client, caplog):
+    names = ("HARNESS_FILE", "AUTO_RUN", "AUTO_RUN_MAX_STEPS", "AUTO_RUN_EXCLUDE",
+             "LLM_SINGLE_MODEL", "ROLES_ANALYST", "ROLES_PLANNER_TOOLS")
+    for name in names:
+        env.setenv(name, "" if name == "AUTO_RUN" else "ignored-fixture-value")
+    with make_client() as client:
+        for _ in range(2):
+            assert client.get("/health").is_success
+    warning, = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "ignored" in r.getMessage()]
+    assert set(warning.split(": ")[-1].split(", ")) == set(names)
+    assert "ignored-fixture-value" not in caplog.text
+
+
 def test_retired_slot_variables_refuse_to_start():
     """A stale .env must fail loudly: an ignored REQUIRE_SLOT_TOKEN=1 would be a
     silently lost security expectation, an ignored MAX_SLOTS a silently wrong limit."""

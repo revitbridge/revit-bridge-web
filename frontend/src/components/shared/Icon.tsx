@@ -2,7 +2,6 @@ const paths = {
   mark: 'M12 2 22 7.5 12 13 2 7.5 12 2ZM2 12l10 5.5L22 12M2 16.5 12 22l10-5.5',
   Chat: 'M20 14a3 3 0 0 1-3 3H9l-5 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3zM7 9h8M7 12h5',
   Tools: 'M4 7h16v13H4zM8 7V4h8v3M4 12h16M10 12v2h4v-2',
-  Workflows: 'M3 3h6v6H3zM15 15h6v6h-6zM6 9v6a3 3 0 0 0 3 3h6',
   Evidence: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5',
   Settings: 'M3 6h8m4 0h6M3 12h2m4 0h12M3 18h11m4 0h3M11 4v4M6 10v4M15 16v4',
   panel: 'M3 5h18v14H3zM15 5v14',

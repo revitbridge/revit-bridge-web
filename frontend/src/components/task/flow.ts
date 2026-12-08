@@ -1,4 +1,6 @@
 import { createStore } from 'zustand/vanilla'
+import { BridgeApiError } from '../../api/client'
+import { chatErrorMessage } from '../../api/chat'
 import type { ChatMessage, DesignerAnswers, ExecutionResult, HostEvent, HostRequest, SelectionState, SketchDraft, TaskSpec } from '../../types/api'
 import type { Mention, UsageEvent } from '../../types/hostv2'
 import { getErrorMessage, isAbortError } from '../../utils/errors'
@@ -48,7 +50,7 @@ export function usageOf(t: Transcript): { turn: UsageEvent[]; session: UsageEven
 
 export function createTaskFlow(events: EventSource, approval: (sid: string, decision: Decision, signal?: AbortSignal) => AsyncIterable<HostEvent>) {
   const empty = () => ({ messages: [] as ChatMessage[], sessionId: null as string | null, streaming: false,
-    card: -1, selectionRevision: 0 })
+    card: -1, selectionRevision: 0, ended: false })
   const store = createStore(empty)
   let controller: AbortController | undefined
   const updateLast = (fn: (message: ChatMessage) => ChatMessage) => store.setState(s => ({
@@ -82,7 +84,7 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
             updateLast(m => ({ ...m, form: e }))
             break
           case 'context': case 'look':
-            if (e.type === 'context') {
+            if (e.type === 'context' && (!e.data.selection_omitted || e.data.counts)) {
               store.setState(s => ({ messages: s.messages.map((m, i) => i === s.messages.length - 2 && m.mentions
                 ? { ...m, mentions: m.mentions.map(pick => ({ ...pick, status: 'resolved' })) } : m) }))
             }
@@ -100,7 +102,14 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
       }
       return true
     } catch (error) {
-      if (!isAbortError(error)) updateLast(m => ({ ...m, content: [m.content, getErrorMessage(error)].filter(Boolean).join('\n') }))
+      if (error instanceof BridgeApiError && error.status === 404 && error.code === 'unknown_session') {
+        store.setState(s => ({ sessionId: null, card: -1, ended: true,
+          messages: s.messages.map(m => m.form && !m.answered ? { ...m, answered: 'invalid' } : m) }))
+        updateLast(m => ({ ...m, content: uiText('This session ended. Your next message will start a new session.') }))
+      } else if (!isAbortError(error)) {
+        const message = error instanceof BridgeApiError && error.code ? chatErrorMessage(error.code) : getErrorMessage(error)
+        updateLast(m => ({ ...m, content: [m.content, message].filter(Boolean).join('\n') }))
+      }
       store.setState(s => ({ selectionRevision: s.selectionRevision + 1 }))
       return false
     } finally {
@@ -120,8 +129,9 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
     if (mentions.length) request.mentions = mentionRefs(mentions)
     const user: ChatMessage = { role: 'user', content: text, mentions: pendingMentions(mentions),
       currentSelection: selection?.count, sketch: sketch && { image: sketch.image, lines: sketch.lines.length, view_name: sketch.view_name } }
-    store.setState({ messages: [...s.messages, user] })
-    const previous = s.messages.findLastIndex(m => !!m.form && !m.answered)
+    const history = s.ended ? [] : s.messages
+    store.setState({ ended: false, messages: [...history, user] })
+    const previous = history.findLastIndex(m => !!m.form && !m.answered)
     const accepted = await consume(events(request, controller.signal))
     // A rejected submission leaves the form available for correction.
     if (previous >= 0 && accepted) {

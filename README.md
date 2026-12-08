@@ -8,6 +8,8 @@ Describe a task, attach model items with `@`, include the current selection, or 
 
 Each paired device has its own service and threads. A local host uses the local add-in. Services and threads are in memory. Starting a new conversation creates a thread, and inactive conversations can expire.
 
+`CAPTURE_CONTEXT` defaults to `on`. Set it to `off` to omit sketch images from chat requests to the harness. The model still receives the stroke coordinates in millimetres.
+
 ## Author a tool
 
 Open **Tools → Author tools**, describe the operation (for example, “创建三维视图”),
