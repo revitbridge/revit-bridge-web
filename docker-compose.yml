@@ -29,7 +29,7 @@ services:
       # the next line and the second volume below, and set SHARED_CAPABILITIES_DIR
       # in .env to the machine's tool directory - the package's user capabilities
       # directory, by default
-      #   Windows: C:/Users/<you>/AppData/Local/revit-bridge/capabilities
+      #   Windows: ${LOCALAPPDATA}/revit-bridge/capabilities
       #   Linux:   /home/<you>/.local/share/revit-bridge/capabilities
       # Tools saved on this page are files there, and the MCP server's tools are
       # listed here on the next request. It is mounted outside /app/data on purpose:

@@ -8,7 +8,7 @@ repository.
 ## Build and test
 
 ```bash
-UV_FIND_LINKS=/path/to/wheels uv sync     # include the revit-harness 0.1.0 wheel
+uv sync
 uv run pytest                            # backend tests with TestClient, no Revit needed
 cd frontend && npm ci && npm run lint && npm test && npm run build   # vitest: config parsing, chat stream handling
 docker compose up --build                # the smoke test: UI on http://127.0.0.1:7860 (local mode)
@@ -81,7 +81,7 @@ chat tests use a scripted HTTP model, a fake TCP add-in and paired WebSocket dev
   never changed, hidden or replaced (409 `builtin_read_only`).
 - Import harness symbols through `revit_harness.embed`. Use `Service.has_thread` for existence checks. When all thread slots are active, `sessions_full` reaches the browser as HTTP 503. Prefer evicting an idle device scope whose threads have no pending card or open form.
 - Authoring drafts and the workbench remain separate from the chat service. Only a person's approval may execute a chat write. Post `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `/api/chat/{session_id}/approval`, or send `decline` with the same ID. Pass the ID as `expected`. A missing ID returns HTTP 422. Stream `card_changed` for a stale ID and preserve the pending card. Display `selection_count` for a selection-target card. The harness clears it with `selection_changed` if its membership or document changed before approval. Neither refusal produces an execution receipt.
-- For `spec.selection.set_by`, show `Selection set by the assistant in this conversation (<tool>)` beside the count in the UI language. Keep both approval buttons usable after `revit_unreachable` so the designer can retry the same card.
+- For `spec.selection.set_by`, show `Matches the selection the assistant set with <tool> in this conversation` beside the count in the UI language. Render the label, count and parameter table from structured fields. Keep both approval buttons usable after `revit_unreachable` so the designer can retry the same card.
 - Use `images_may_leave_host()` for both sketch images and `TurnOptions.images`. With `CAPTURE_CONTEXT=off`, chat keeps stroke coordinates, omits sketch images and offers no `look()`. The harness refuses image input with `images_disabled`.
 - Every tool name from a request or from the model goes through `require_tool_name` (ASCII
   letters, digits and `_`, at most 100 characters, no Windows device name) before any `ToolStore`
@@ -118,8 +118,8 @@ Runtime attribute lookup across the host/package boundary:
   `None` when disconnected. The 0.10 picker looks up
   this exact name to keep cached inventories separate across devices and reconnects.
 
-`pyproject.toml` requires `revit-bridge==0.14.0` from PyPI; `uv.lock` pins the exact
-release (0.14.0). When the host needs something newer, bump the constraint and
+`pyproject.toml` requires `revit-bridge==0.14.0` and `revit-harness==0.1.0` from
+PyPI. When the host needs a newer release, bump its constraint and
 `uv lock`. No test counts the built-in packs or names the first one: compare a listing with
 `tests/conftest.py` `builtin_pack_names()` (read from the installed wheel), and give a user pack in
 a test a name no release ships (`count_walls`, not a `create_*` or `list_*` name).

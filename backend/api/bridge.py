@@ -748,9 +748,11 @@ async def resolved_sketch(capture_id: str, strokes, level: str | None = None) ->
     except OSError as exc:
         raise revit_unreachable(exc) from None
     except RevitQueryError as exc:
-        raise ApiError(409, "view_changed", str(exc)) from None
+        _log.warning("Could not read the captured view: %s", exc)
+        raise ApiError(409, "view_changed", "The captured view could not be read. Capture the view again.") from None
     if answer.get("error"):
-        raise ApiError(422, "invalid_args", answer.get("message"))
+        _log.warning("Sketch resolution refused: %s", answer.get("message"))
+        raise ApiError(422, "invalid_args", "Check the sketch strokes and choose a level for a 3D view.")
     return capture, answer
 
 

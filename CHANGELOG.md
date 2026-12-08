@@ -16,6 +16,12 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 - Workbench spec confirmation returns HTTP 422 `invalid_args` for a reserved `confirmed_by` identity. Earlier versions returned `invalid_confirmer` for `designer:auto-run`.
 - The host ignores `HARNESS_FILE`, `AUTO_RUN`, `AUTO_RUN_MAX_STEPS`, `AUTO_RUN_EXCLUDE`, `LLM_SINGLE_MODEL`, `ROLES_ANALYST` and `ROLES_PLANNER_TOOLS`. A startup warning lists any of these settings still present.
 
+### Fixed
+
+- Selection-target cards show the selected-element count once. When the selection matches one the assistant set in the conversation, a single localized label identifies the tool.
+- If approval returns `revit_unreachable`, the card keeps both Confirm and Decline available. Reconnecting Revit lets the designer retry the same card.
+- Chat displays host messages for HTTP errors without a built-in translation. Sketch resolution returns host-written messages for `view_changed` and `invalid_args` and logs the original diagnostics as warnings.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

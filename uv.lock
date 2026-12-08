@@ -800,15 +800,17 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 [[package]]
 name = "revit-harness"
 version = "0.1.0"
-source = { registry = "D:/DevProjects/revit-bridge-ws/.codex-tmp/wheels" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "anyio" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "revit-bridge" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/19/e6/7a8ba1dc74a6055739d1d6a25c53bba9c18be8852a9c17172e1ac91036a0/revit_harness-0.1.0.tar.gz", hash = "sha256:733077ddd544a3cc9c3e09ab8fe1719272b7992f577038dcc64c0dac13254d16", size = 209364, upload-time = "2026-12-08T06:13:44.308Z" }
 wheels = [
-    { path = "D:/DevProjects/revit-bridge-ws/.codex-tmp/wheels/revit_harness-0.1.0-py3-none-any.whl" },
+    { url = "https://files.pythonhosted.org/packages/0f/fa/424bd518066cdbe80c604151aff2fba7e95932bcc85e9286b9443f139dc5/revit_harness-0.1.0-py3-none-any.whl", hash = "sha256:385c5c94ae4fdb8fa43f8428c193870b0e705e44e6689250f1ad7c535cab06ba", size = 130566, upload-time = "2026-12-08T06:13:43.165Z" },
 ]
 
 [[package]]

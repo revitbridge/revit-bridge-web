@@ -1,6 +1,6 @@
 # revit-bridge-web
 
-A browser host for Revit. Chat runs an embedded `revit-harness==0.1.0` service. The workbench, model queries, tool packs and evidence use `revit-bridge==0.14.0`.
+A browser host for Revit. Chat runs an embedded `revit-harness==0.1.0` service. The workbench, model queries, tool packs and evidence use `revit-bridge==0.14.0`. Both dependencies come from PyPI.
 
 ## Chat
 
@@ -35,8 +35,6 @@ the pack or its inputs requires another check and trial. After saving, open the
 tool in the list or prefill a chat message with **Use it in chat**.
 
 ## Start on your machine
-
-For the 0.4.0 development checkout, make the harness wheel available to uv with `UV_FIND_LINKS=/path/to/wheels uv sync`. The Docker build uses the frozen lockfile and requires a lock containing the harness dependency.
 
 By default the host runs in **local mode** (`DEPLOY_MODE=local`): it is reachable from this machine only,
 it talks to the Revit add-in on this machine over TCP (`127.0.0.1:18080`), and there is no pairing, no
@@ -253,7 +251,7 @@ Set `MODELS_FILE` to the deployment file, or place it at `DATA_DIR/models.yml`. 
 - `POST /api/chat` takes `message` and optional `session_id`, `answers`, `mentions`, `sketch` and `current_selection`. The response supplies `X-Session-Id`. On a cloud host send the selected device ID and browser key, or its ID and a valid admin token.
 - A `spec` event carries a `card_id`. Cards that target the current Revit selection also carry `selection_count`. Send `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `POST /api/chat/{session_id}/approval`, or use `decline` with the same ID. A missing ID returns HTTP 422 (`invalid_args`). Approval uses the same credentials and rate limit as chat.
 - A stale ID yields an SSE `error` with `code: "card_changed"`. The current card stays pending. If the selection membership or document changed before approval, `selection_changed` clears the card. Both refusals leave Revit untouched. An accepted approval streams the execution receipt and report. Both chat endpoints end the stream with `done`.
-- When the assistant set the selection, the card shows `Selection set by the assistant in this conversation (<tool>)` beside the count. If approval returns `revit_unreachable`, reconnect Revit and retry the same card.
+- When the current selection matches one the assistant set, the card shows `Matches the selection the assistant set with <tool> in this conversation` beside the count. If approval returns `revit_unreachable`, reconnect Revit and retry the same card.
 - Starting a thread when all its service's session slots are active returns HTTP 503 (`sessions_full`). Try again after a turn finishes. With image input disabled, the harness refuses image attachments with `images_disabled`.
 - `/api/v1/bridge` serves the picker, snapshots, sketch resolution, tools, workbench, confirmation, execution and evidence. Settings also manages models, device connections and remote MCP. The skills, logs and usage APIs retain their deployment access controls.
 

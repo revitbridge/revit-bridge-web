@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import struct
 import zlib
 
@@ -63,8 +64,7 @@ def plan_view(env):
             return FakeRevit.code_result(rid, state["frame"])
         if "return new { walls, grids, columns, framing, complete }" in code:
             if state.get("gone"):
-                return FakeRevit.code_result(rid, None, success=False,
-                                             error="The view of the sketch is no longer open; capture the view again.")
+                return FakeRevit.code_result(rid, None, success=False, error=state["gone"])
             assert params["parameters"] == ["fake-view", "fake-document", state.get("expected_level", "")]
             return FakeRevit.code_result(rid, {"walls": WALLS, "complete": True})
         return base(request)
@@ -116,7 +116,7 @@ def test_resolve_is_the_package_reply(plan_view, client):
             {"x": 0, "y": 5000, "snap": {"kind": "on_wall", "wall_id": 12}}]}]}
 
 
-def test_3d_capture_and_resolve_use_the_packages_levels(plan_view, client):
+def test_3d_capture_and_resolve_use_the_packages_levels(plan_view, client, caplog):
     plan_view.update(frame=TILTED, expected_level="Shelf")
     shot = capture(client)
     assert shot["kind"] == "axonometric" and shot["level"] is None
@@ -124,9 +124,13 @@ def test_3d_capture_and_resolve_use_the_packages_levels(plan_view, client):
     assert "frame" not in shot and "fake-view" not in json.dumps(shot)
     body = {"capture_id": shot["capture_id"], "strokes": [[[310, 88], [590, 70]]]}
     for extra in ({}, {"level": "Missing"}):
+        caplog.clear()
         refused = client.post(f"{B}/sketch/resolve", json={**body, **extra})
-        assert refused.status_code == 422 and refused.json()["error"] == "invalid_args"
-        assert '"Base", "Shelf"' in refused.json()["message"]
+        assert refused.status_code == 422
+        assert refused.json() == {"error": "invalid_args", "message": "Check the sketch strokes and choose a level for a 3D view."}
+        assert any(r.name == "backend.bridge" and r.levelno == logging.WARNING
+                   and 'Choose a level for the 3D sketch. Available levels: "Base", "Shelf".' in r.getMessage()
+                   for r in caplog.records)
     reply = client.post(f"{B}/sketch/resolve", json={**body, "level": "Shelf"})
     assert reply.status_code == 200
     result = reply.json()
@@ -152,9 +156,17 @@ def test_resolve_refuses_what_it_cannot_read(plan_view, client):
                 {"capture_id": shot["capture_id"], "strokes": [[[0, 0], [5000, 0]]]}):
         reply = client.post(f"{B}/sketch/resolve", json=bad)
         assert reply.status_code == 422 and reply.json()["error"] == "invalid_args", bad
-    plan_view.update(gone=True)
-    gone = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": [STROKE]})
-    assert gone.status_code == 409 and gone.json()["error"] == "view_changed"
+
+
+def test_resolve_logs_the_addin_view_error_and_returns_a_host_message(plan_view, client, caplog):
+    shot = capture(client)
+    diagnostic = "Fixture add-in could not open view 32 in fake-document"
+    plan_view.update(gone=diagnostic)
+    reply = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": [STROKE]})
+    assert reply.status_code == 409
+    assert reply.json() == {"error": "view_changed", "message": "The captured view could not be read. Capture the view again."}
+    assert any(r.name == "backend.bridge" and r.levelno == logging.WARNING
+               and diagnostic in r.getMessage() for r in caplog.records)
 
 
 def test_a_capture_belongs_to_its_device_and_expires(plan_view, client, monkeypatch):

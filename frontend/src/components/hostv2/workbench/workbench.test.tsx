@@ -356,14 +356,14 @@ describe('the tool list and the edit gate', () => {
   it('lists your tools with their directory; built-in tools are read-only, open and export only', async () => {
     const { api, model } = await setup()
     api.list.mockResolvedValue([
-      { name: 'mine', description: 'Mine', builtin: false, origin: 'user', directory: 'C:/data/capabilities' },
+      { name: 'mine', description: 'Mine', builtin: false, origin: 'user', directory: '/fixture/capabilities' },
       { name: 'create_wall', description: 'Wall', builtin: true, origin: 'builtin' },
     ])
     await model.refresh()
     const page = html(model)
     const [own, builtins] = page.split('Built-in tools (1, read-only')
     expect(own).toContain('<strong>mine</strong>')
-    expect(own).toContain('<small>C:/data/capabilities</small>')
+    expect(own).toContain('<small>/fixture/capabilities</small>')
     expect(own).toContain('>Delete</button>')
     expect(builtins).toContain('<strong>create_wall</strong>')
     expect(builtins).toContain('>Open</button>')
