@@ -6,6 +6,15 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Chat can activate a named Revit view on the local machine or a paired device. The designer confirms the view name and sees the active view in the execution report.
+
+### Fixed
+
+- Workbench drafting can refuse operations Revit forbids inside a pack's transaction, including view activation and opening, closing or saving a document. For a view switch, the refusal directs the designer to chat.
+- Dry-run and run results keep the add-in's active-view error and explain how to switch views in chat in English or Chinese.
+
 ## [0.4.0] - 2026-12-08
 
 ### Breaking

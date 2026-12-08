@@ -65,7 +65,7 @@ export default function WorkbenchPage({ api = workbenchApi, runApi = workbenchRu
     <div className="space-y-4">
       <div className="card section">
         <h3 className="heading-display section-title">{uiText("Workbench")}</h3>
-        <p className="section-copy small" style={{ marginTop: 0 }}>{uiText("Paste or write a C# snippet, check it, dry-run it against the open model (rolled back, nothing kept) and save it as a tool. Run confirms and runs the saved tool, as the Packs page does. The model in the chat writes no code; it runs saved tools only and sends you here when none fits.")}</p>
+        <p className="section-copy small" style={{ marginTop: 0 }}>{uiText("Check a C# snippet and dry-run it with rollback before saving it as a tool. To switch views, ask in chat for the view by name.")}</p>
         <p className="section-copy small" style={{ margin: 0 }}>{uiText("Your tools are shared with every host that uses the same tool directory - on this machine the revit-bridge MCP server of Claude Code and the other coding frameworks.")}</p>
       </div>
       <Workbench api={api} onRun={run.onRun} canEdit={gate.canEdit} editNote={gate.note}

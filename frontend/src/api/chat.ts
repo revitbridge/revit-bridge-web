@@ -4,7 +4,7 @@ import { MAX_PICKS } from '../types/hostv2'
 import { uiText } from '../utils/strings'
 import { adminHeaders, llmHeaders } from '../store'
 import type {
-  ApiErrorBody, DesignerForm, ExecutionResult, HostEvent, HostRequest, ReconcileResult, SpecError, TaskSpec,
+  ApiErrorBody, ChatSpec, DesignerForm, ExecutionResult, HostEvent, HostRequest, SpecError,
 } from '../types/api'
 import type { Role, ToolEvent } from '../types/hostv2'
 
@@ -115,10 +115,11 @@ export function parseSseFrame(frame: string): HostEvent | null {
     if (!isRecord(parsed) || !isRecord(parsed.spec)) return null
     const spec: Extract<HostEvent, { type: 'spec' }> = {
       type: 'spec',
-      spec: parsed.spec as unknown as TaskSpec,
+      spec: parsed.spec as unknown as ChatSpec,
       card: String(parsed.card ?? ''),
       errors: (Array.isArray(parsed.errors) ? parsed.errors : []) as SpecError[],
-      reconcile: isRecord(parsed.reconcile) ? (parsed.reconcile as unknown as ReconcileResult) : null,
+      reconcile: isRecord(parsed.reconcile) && typeof parsed.reconcile.ready === 'boolean'
+        ? { ...parsed.reconcile, ready: parsed.reconcile.ready } : null,
     }
     if (typeof parsed.card_id === 'string') spec.card_id = parsed.card_id
     if (hasUnexpectedCardBreaks(parsed.spec)) {

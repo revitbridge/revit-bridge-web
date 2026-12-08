@@ -118,7 +118,7 @@ Runtime attribute lookup across the host/package boundary:
   `None` when disconnected. The 0.10 picker looks up
   this exact name to keep cached inventories separate across devices and reconnects.
 
-`pyproject.toml` requires `revit-bridge==0.14.0` and `revit-harness==0.1.1` from
+`pyproject.toml` requires `revit-bridge==0.14.0` and `revit-harness==0.1.2` from
 PyPI. When the host needs a newer release, bump its constraint and
 `uv lock`. No test counts the built-in packs or names the first one: compare a listing with
 `tests/conftest.py` `builtin_pack_names()` (read from the installed wheel), and give a user pack in

@@ -2,6 +2,7 @@ import { browserLanguage } from './language'
 import { EXTRA_ROLES } from '../config'
 
 const zh: Record<string, string> = {
+  "Activated view: {0}": "已切换到视图: {0}",
   "Could not reach Revit.": "无法连接 Revit.",
   "Could not reach Revit. Reconnect and retry this card.": "无法连接 Revit. 重新连接后可重试这张任务卡.",
   "The task card is invalid.": "任务卡无效.",
@@ -203,7 +204,7 @@ const zh: Record<string, string> = {
   "Changed categories and element IDs": "变更的类别与构件编号",
   "Changes the model": "会修改模型",
   "characters)": "个字符）",
-  "Chat can read the project snapshot, levels, types and selection. It says when a tool is missing and uses saved tools only.": "助手可读取项目快照、标高、类型和选择集，并使用下列工具。超出范围时会说明缺少工具。聊天里不编写代码。",
+  "Chat can read the project snapshot, levels, types and selection. Ask it to switch to a named view or run a saved tool.": "聊天助手可以读取项目快照, 标高, 类型和当前选择. 你可以让它按名称切换视图或运行已保存的工具.",
   "Check": "检查",
   "Check connection": "重新检查连接",
   "Check result": "检查结果",
@@ -536,7 +537,7 @@ const zh: Record<string, string> = {
   "Parameters JSON": "参数（JSON）",
   "Parameters JSON: {0}": "参数 JSON：{0}",
   "passed": "通过",
-  "Paste or write a C# snippet, check it, dry-run it against the open model (rolled back, nothing kept) and save it as a tool. Run confirms and runs the saved tool, as the Packs page does. The model in the chat writes no code; it runs saved tools only and sends you here when none fits.": "在此编写或粘贴 C# 代码，检查并在当前模型上回滚试跑后保存为工具。确认后即可运行已保存的工具。",
+  "Check a C# snippet and dry-run it with rollback before saving it as a tool. To switch views, ask in chat for the view by name.": "检查 C# 代码并进行可回滚的试运行, 然后保存为工具. 如需切换视图, 请在聊天中给出视图名称.",
   "Pick one more run to compare.": "请再选择一次运行以比较。",
   "picks the tool and fills it in (the chat)": "选择工具并填写参数",
   "Placeholders in braces are filled from the parameters below.": "花括号内的占位符使用下方参数填充。",

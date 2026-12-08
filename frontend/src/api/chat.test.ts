@@ -34,7 +34,7 @@ describe('parseSseFrame', () => {
     const event = parseSseFrame(`event: spec\ndata: ${JSON.stringify({ spec, card: 'c', errors: [], reconcile })}`)
     expect(event).toEqual({ type: 'spec', spec, card: 'c', errors: [], reconcile })
     if (event?.type !== 'spec') throw new Error('not a spec event')
-    expect(event.reconcile?.questions.map(q => q.kind)).toEqual(['model_fact', 'user_intent', undefined])
+    expect(event.reconcile?.questions?.map(q => q.kind)).toEqual(['model_fact', 'user_intent', undefined])
   })
 
   it('keeps reconcile null and carries reconcile_error when Revit was not reachable', () => {

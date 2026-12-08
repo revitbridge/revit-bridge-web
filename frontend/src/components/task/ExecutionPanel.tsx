@@ -13,6 +13,7 @@ export function ExecutionView({ execution }: { execution: ExecutionResult }) {
   const toolRefused = isToolRefusal(execution)
   const preconditions = execution.preconditions_failed ?? []
   const tone = execution.success ? 'ok' : refusal || toolRefused ? 'refused' : 'failed'
+  const showHint = refusal || (typeof execution.error === 'string' && execution.error.includes('Cannot change the active view'))
 
   return (
     <div className={`execution-view tone-${tone}`} data-testid="execution-view">
@@ -20,7 +21,6 @@ export function ExecutionView({ execution }: { execution: ExecutionResult }) {
         <div className="execution-banner refused">{uiText("Refused by the gate:")} <code>{execution.error}</code>{execution.reason ? ` (${execution.reason})` : ''}
           {execution.message ? ` - ${execution.message}` : ''}
           <div className="muted small-mono">{uiText("This request did not reach Revit.")}</div>
-          {execution.hint && <div className="muted small-mono">{execution.hint}</div>}
         </div>
       )}
       {validationFailed && (
@@ -28,8 +28,9 @@ export function ExecutionView({ execution }: { execution: ExecutionResult }) {
         </div>
       )}
       {execution.success && (
-        <div className="execution-banner ok">{uiText("Executed")}{validation ? uiText(" and validated by {0}", validation.validator) : ''}{execution.tool ? ` - ${execution.tool}` : ''}.
-        </div>
+        <div className="execution-banner ok">{typeof execution.view_name === 'string'
+          ? uiText('Activated view: {0}', execution.view_name)
+          : <>{uiText("Executed")}{validation ? uiText(" and validated by {0}", validation.validator) : ''}{execution.tool ? ` - ${execution.tool}` : ''}.</>}</div>
       )}
       {toolRefused && (
         <div className="execution-banner refused">{uiText("Refused by the tool in Revit:")} <code>{execution.error ?? 'no reason given'}</code>
@@ -41,6 +42,8 @@ export function ExecutionView({ execution }: { execution: ExecutionResult }) {
           {execution.message ? ` - ${execution.message}` : ''}
         </div>
       )}
+
+      {showHint && execution.hint && <p className="muted small-mono">{execution.hint}</p>}
 
       {preconditions.length > 0 && (
         <ul className="spec-errors"><li>{uiText("Preconditions failed:")}</li>{preconditions.map((p, i) => <li key={i}>{p}</li>)}</ul>

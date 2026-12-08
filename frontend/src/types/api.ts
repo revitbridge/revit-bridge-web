@@ -206,6 +206,9 @@ export interface TaskSpec {
   language?: string
 }
 
+/* Chat can also approve a native view command, with the name bound to its card ID. */
+export type ChatSpec = TaskSpec | (Omit<TaskSpec, 'action'> & { action: { kind: 'open_view'; name: string } })
+
 export interface SpecParameter {
   name: string
   value: unknown
@@ -259,6 +262,7 @@ export interface ExecutionResult {
   success: boolean
   error: string | null
   tool?: string | null
+  view_name?: string
   result?: unknown
   validation?: { validator: string; passed: boolean; checks: Array<{ detail: string; passed?: boolean }> } | null
   evidence_id?: string
@@ -342,7 +346,7 @@ export type HostEvent =
   | ({ type: 'questions' } & DesignerForm)
   | { type: 'session'; id: string }
   | { type: 'token'; text: string }
-  | { type: 'spec'; spec: TaskSpec; card: string; errors: SpecError[]; reconcile: ReconcileResult | null;
+  | { type: 'spec'; spec: ChatSpec; card: string; errors: SpecError[]; reconcile: (Partial<ReconcileResult> & { ready: boolean }) | null;
       card_id?: string;
       reconcile_error?: { error: string; message?: string } }
   | { type: 'execution'; execution: ExecutionResult }

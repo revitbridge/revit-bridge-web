@@ -50,7 +50,6 @@ class WebRevit:
     snapshot_now = staticmethod(bridge.snapshot_now)
     list_packs = staticmethod(bridge.list_packs)
     require_tool_name = staticmethod(bridge.require_tool_name)
-    execution_payload = staticmethod(bridge.execution_payload)
 
     def __init__(self, device: str | None):
         self.device = device
@@ -66,11 +65,18 @@ class WebRevit:
         return await view_commands.capture_view_image(await self.client(), ledger=self.ledger,
                                                       host=self.host, scope=self.scope)
 
+    async def open_view(self, name: str) -> dict:
+        return await view_commands.open_view(await self.client(), name, ledger=self.ledger,
+                                             host=self.host, scope=self.scope)
+
     def pack_for(self, spec):
         return bridge.pack_for(spec, self.store)
 
     def pack_origin(self, name):
         return bridge.pack_origin(self.store, name)
+
+    def execution_payload(self, result):
+        return bridge.execution_payload(result, model_request.get().headers.get("accept-language", ""))
 
     async def run_pack(self, **kwargs):
         self.require_tool_name(kwargs["name"])
