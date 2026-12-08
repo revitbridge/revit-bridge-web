@@ -7,7 +7,7 @@ model on the operator's own network).
 """
 from __future__ import annotations
 
-from revit_harness.llm import stream_completion
+from revit_harness.embed import stream_completion
 import httpx
 from tests.chat_helpers import post_chat
 import pytest

@@ -9,7 +9,7 @@ from tests.chat_helpers import post_chat
 import pytest
 
 from backend.config import ConfigError
-from revit_harness.llm import LLMError
+from revit_harness.embed import LLMError
 from backend.log_store import get_log_store
 from backend.models_file import ALL_ROLES, ROLES, resolve
 from tests.fake_model import json_turn, text_turn

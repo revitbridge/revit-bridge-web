@@ -65,6 +65,10 @@ def picker_handler(state: dict):
             return FakeRevit.ok(rid, {"Success": True, "Kind": params["kind"], "Items": rows, "Total": len(rows),
                                       "Truncated": False, "Warnings": [], "Error": None})
         code = params.get("code", "") if method == "send_code_to_revit" else ""
+        if "new UIDocument(document).Selection.GetElementIds()" in code and "ids.Count <=" in code:
+            ids = [str(row["id"]) for row in state.get("selection", [])]
+            return FakeRevit.code_result(rid, {"document_id": state.get("document_id", "fake-document"),
+                                               "count": len(ids), "ids": ids})
         if "return new { view, total, members, page }" in code or "int memberBudget = 100;" in code:
             rows = state.get("selection", [])
             ids = [row["id"] for row in rows]

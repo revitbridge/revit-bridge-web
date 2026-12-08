@@ -15,7 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from revit_harness.errors import ApiError as HarnessError
+from revit_harness.embed import ApiError as HarnessError
 
 from backend.language import prefers_chinese
 
@@ -83,7 +83,8 @@ def device_store_responses(*statuses: int) -> dict:
     return declared
 
 
-_SELECTION_MESSAGES = {
+_MESSAGES = {
+    "sessions_full": ("The host is busy. Try again shortly.", "主机繁忙, 请稍后重试."),
     "selection_changed": ("The Revit selection changed. Check it and send again.", "Revit 中的选择已变化，请核对后重新发送。"),
     "selection_too_large": ("Narrow the selection or remove it from this message.", "请缩小选择范围或从消息中移除当前选择。"),
     "selection_busy": ("Selection is paused during a conversation or watch.", "对话或观察期间已暂停读取选择。"),
@@ -110,7 +111,7 @@ def revit_unreachable(exc: BaseException | None = None, **extra) -> ApiError:
 def install(app: FastAPI) -> None:
     @app.exception_handler(HarnessError)
     async def _api_error(request: Request, exc: HarnessError) -> JSONResponse:
-        message = _SELECTION_MESSAGES.get(exc.payload["error"])
+        message = _MESSAGES.get(exc.payload["error"])
         language = request.headers.get("accept-language")
         if language and message:
             payload = {**exc.payload, "message": message[1 if prefers_chinese(language) else 0]}

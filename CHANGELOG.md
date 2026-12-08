@@ -6,11 +6,12 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
-### Breaking
+### Breaking (0.4.0)
 
 - Chat now uses an in-process revit-harness service per device. The host chat engine, chat modes, profile and reviewer settings, role handoffs, multi-step plans, saved workflow UI and APIs, automatic execution and host benchmark were removed. Existing workflow files stay on disk.
 - `POST /api/chat` accepts message, session_id, answers, mentions, sketch and current_selection. The old execution, mode, run, selection_answer, hidden_captures and bridge fields now return 422. The baseline comparison, model-requested selection, host view functions as model tools, missing-tool choices and capture deletion endpoint were removed.
-- Confirm and Decline now post to `/api/chat/{session_id}/approval`. Execution and the report arrive on that SSE stream. Turns keep the session response header and end with a single done event. Attachment and view metadata use context and look events.
+- Confirm and Decline now post `decision` and the displayed spec's required `card_id` to `/api/chat/{session_id}/approval`. Omitting the ID returns 422. A stale tab gets the SSE error `card_changed` and the current card stays pending. Selection-target cards show `selection_count`. A change of membership or document clears the card with `selection_changed`. Successful approval streams the execution receipt and report. Turns keep the session response header and end with a single done event. Attachment and view metadata use context and look events.
+- `CAPTURE_CONTEXT=off` disables chat view capture and the model's `look()` tool, omits sketch images and keeps stroke coordinates. The harness refuses image input with `images_disabled`. A host with all thread slots active returns HTTP 503 `sessions_full`. Idle device scopes awaiting a card decision or form reply have priority under capacity pressure.
 - Cloud chat requires a selected device. Model settings expose planner and looker. Runtime configuration drops chatModes, chatModeDefault, runModes, autoRun, roles and harness. Workbench spec and tool routes operate independently of chat threads.
 - The host ignores `HARNESS_FILE`, `AUTO_RUN`, `AUTO_RUN_MAX_STEPS`, `AUTO_RUN_EXCLUDE`, `LLM_SINGLE_MODEL`, `ROLES_ANALYST` and `ROLES_PLANNER_TOOLS`. A startup warning lists any of these settings still present.
 

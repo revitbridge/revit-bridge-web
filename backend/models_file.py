@@ -19,7 +19,7 @@ from backend.config_file import (
 )
 from backend.config import ConfigError, WebSettings, get_settings
 from backend.model_settings import ModelStore, Profile, StoreUnavailable, masked, read_profiles, store_exists
-from revit_harness.llm import (
+from revit_harness.embed import (
     APIS, MAX_TOKENS_PARAMS, REASONING_EFFORTS, RESPONSES_API, LLMError, LLMSettings, ModelTarget,
 )
 from backend.model_endpoint import (

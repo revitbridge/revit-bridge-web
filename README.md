@@ -8,7 +8,7 @@ Describe a task, attach model items with `@`, include the current selection, or 
 
 Each paired device has its own service and threads. A local host uses the local add-in. Services and threads are in memory. Starting a new conversation creates a thread, and inactive conversations can expire.
 
-`CAPTURE_CONTEXT` defaults to `on`. Set it to `off` to omit sketch images from chat requests to the harness. The model still receives the stroke coordinates in millimetres.
+`CAPTURE_CONTEXT` defaults to `on`. Set it to `off` to omit sketch images from chat, disable the model's `look()` tool and prevent chat from capturing the active view. The model still receives stroke coordinates in millimetres.
 
 ## Author a tool
 
@@ -251,7 +251,9 @@ Set `MODELS_FILE` to the deployment file, or place it at `DATA_DIR/models.yml`. 
 ## Web API
 
 - `POST /api/chat` takes `message` and optional `session_id`, `answers`, `mentions`, `sketch` and `current_selection`. The response supplies `X-Session-Id`. On a cloud host send the selected device ID and browser key, or its ID and a valid admin token.
-- `POST /api/chat/{session_id}/approval` takes a `decision` of `approve` or `decline` and uses the same credentials and rate limit. Both endpoints stream unnamed text tokens and named events. The final event is `done`.
+- A `spec` event carries a `card_id`. Cards that target the current Revit selection also carry `selection_count`. Send `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `POST /api/chat/{session_id}/approval`, or use `decline` with the same ID. A missing ID returns HTTP 422 (`invalid_args`). Approval uses the same credentials and rate limit as chat.
+- A stale ID yields an SSE `error` with `code: "card_changed"`. The current card stays pending. If the selection membership or document changed before approval, `selection_changed` clears the card. Both refusals leave Revit untouched. An accepted approval streams the execution receipt and report. Both chat endpoints end the stream with `done`.
+- Starting a thread when all its service's session slots are active returns HTTP 503 (`sessions_full`). Try again after a turn finishes. With image input disabled, the harness refuses image attachments with `images_disabled`.
 - `/api/v1/bridge` serves the picker, snapshots, sketch resolution, tools, workbench, confirmation, execution and evidence. Settings also manages models, device connections and remote MCP. The skills, logs and usage APIs retain their deployment access controls.
 
 See the [cloud API contract](docs/api-v1.json) for schemas and responses.

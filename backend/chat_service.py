@@ -5,12 +5,9 @@ from time import monotonic
 
 from revit_bridge import view_commands
 from revit_bridge.capabilities import ToolStore
-from revit_harness.engine import Harness
-from revit_harness.llm import ModelTarget
-from revit_harness.ports import ModelPort, Ports, TurnOptions
-from revit_harness.service import Approvals, Service
+from revit_harness.embed import Approvals, Harness, ModelPort, ModelTarget, Ports, Service, TurnOptions
 
-from backend import models_file
+from backend import chat_context, models_file
 from backend.api import bridge
 from backend.api.errors import ApiError
 from backend.config import get_settings
@@ -87,6 +84,14 @@ class Scope:
     last_used: float
     users: int = 0
 
+    def awaiting_designer(self) -> bool:
+        harness = self.service.harness
+        for sid in self.service.threads:
+            session = harness.find_session(sid, touch=False)
+            if session and (session.ready_card or session.pending_form):
+                return True
+        return False
+
 
 class Scopes:
     """Leases cover the whole HTTP response, including producer cleanup on disconnect."""
@@ -98,7 +103,7 @@ class Scopes:
     def acquire(self, device, *, existing=False):
         now = monotonic()
         for key, entry in list(self.entries.items()):
-            if not entry.users and now - entry.last_used >= self.idle_seconds:
+            if not entry.users and now - entry.last_used >= self.idle_seconds and not entry.awaiting_designer():
                 del self.entries[key]
         if device not in self.entries:
             if existing:
@@ -107,9 +112,11 @@ class Scopes:
                 idle = [key for key, entry in self.entries.items() if not entry.users]
                 if not idle:
                     raise ApiError(503, "chat_busy")
-                del self.entries[min(idle, key=lambda key: self.entries[key].last_used)]
+                victim = min(idle, key=lambda key: (self.entries[key].awaiting_designer(), self.entries[key].last_used))
+                del self.entries[victim]
             ports = Ports(WebRevit(device), WebModels(), WebCalls())
-            options = TurnOptions(direct_run_limit=get_settings().direct_run_limit)
+            options = TurnOptions(direct_run_limit=get_settings().direct_run_limit,
+                                  images=chat_context.images_may_leave_host())
             service = Service(Harness(ports, options=options), Approvals.app("person", "web"))
             self.entries[device] = Scope(service, now)
         scope = self.entries[device]

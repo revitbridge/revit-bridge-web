@@ -29,14 +29,17 @@ function Conversation({ initialTool, events, support, device }: Props & { device
     renderCards={index => {
       const message = state.messages[index]
       const p = message.proposal
+      const cardId = p?.card_id
+      const selected = p?.selection_count === undefined ? '' : uiText('Selected elements: {0}', p.selection_count)
       return [
         p && <section key="spec" className="spec-card"><h3>{p.spec.action.tool}</h3>
           <SpecTable spec={p.spec} conflicts={p.reconcile?.conflicts} /><p>{p.card}</p>
+          {selected && !p.card.endsWith(selected) && <p>{selected}</p>}
           {p.errors.map((error, i) => <p role="status" key={i}>{error.message}</p>)}
           {p.reconcile_error && <p role="status">{p.reconcile_error.message ?? p.reconcile_error.error}</p>}
-          {index === state.card && p.reconcile?.ready && <div className="toolbar">
-            <button className="btn-primary" disabled={state.streaming} onClick={() => void flow.decide('approve')}>{uiText('Confirm')}</button>
-            <button disabled={state.streaming} onClick={() => void flow.decide('decline')}>{uiText('Decline')}</button></div>}</section>,
+          {index === state.card && cardId && p.reconcile?.ready && <div className="toolbar">
+            <button className="btn-primary" disabled={state.streaming} onClick={() => void flow.decide('approve', cardId)}>{uiText('Confirm')}</button>
+            <button disabled={state.streaming} onClick={() => void flow.decide('decline', cardId)}>{uiText('Decline')}</button></div>}</section>,
         message.receipt && <ExecutionView key="execution" execution={message.receipt} />,
         message.attachment?.selection_omitted === true && <p key="selection" role="status">
           {uiText('The current Revit selection could not be read and was omitted.')}</p>,

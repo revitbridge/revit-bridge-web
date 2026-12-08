@@ -10,7 +10,7 @@ import zlib
 import pytest
 
 from backend import sketches
-from tests.fake_model import text_turn
+from tests.fake_model import text_turn, tool_turn
 from tests.fake_revit import FakeRevit, model_handler
 from tests.test_api_v1 import B
 from tests.chat_helpers import post_chat, HEADERS, events, model, sse  # noqa: F401 - the model fixture
@@ -71,6 +71,7 @@ def plan_view(env):
 
     with FakeRevit(handler) as fake:
         env.setenv("REVIT_BRIDGE_PORT", str(fake.port))
+        state["requests"] = fake.requests
         yield state
 
 
@@ -231,12 +232,22 @@ def test_chat_forwards_points_in_mm_and_byte_free_image_metadata(local_env, make
         shot = capture(client)
         sketch = {"capture_id": shot["capture_id"], "strokes": [STROKE]}
         resolved = client.post(B + "/sketch/resolve", json=sketch).json()
+        before = len(plan_view["requests"])
+        if not images:
+            model.turns.append(tool_turn(("look", {})))
         model.turns.append(text_turn("I see the line"))
         sid, frames = start(client, "Check my sketch", headers={}, sketch={**sketch, "image": PICTURE})
         metadata, = events(frames, "context")
         assert ("image" in metadata["counts"]) == images and "points" in metadata["counts"]
         prompt = json.dumps(model.requests[-1]["messages"])
         assert (PICTURE in prompt) == images
+        if not images:
+            assert not any(r["method"] == "export_view_image_in_revit" for r in plan_view["requests"][before:])
+            assert not events(frames, "look") and len(model.requests) == 2
+            for request in model.requests:
+                assert "look" not in [tool["function"]["name"] for tool in request["tools"]]
+                assert not any(part["type"] in ("image_url", "input_image") for msg in request["messages"]
+                               if isinstance(msg["content"], list) for part in msg["content"])
         for point in resolved["lines"][0]["points"]:
             assert str(point["x"]) in prompt and str(point["y"]) in prompt
         store = get_log_store()

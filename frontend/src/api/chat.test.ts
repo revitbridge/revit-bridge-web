@@ -57,7 +57,8 @@ describe('parseSseFrame', () => {
     ['not_ready', 'There is no ready card to confirm.'],
     ['turn_in_progress', 'A turn is already in progress.'],
     ['selection_changed', 'The selection changed. Select the elements again.'],
-    ['card_changed', 'The card changed. Review the current card.'],
+    ['card_changed', 'This card is out of date. Review the latest card.'],
+    ['sessions_full', 'The host is busy. Try again shortly.'],
     ['images_disabled', 'Image input is disabled.'],
     ['no_vision_model', 'No vision model is available.'],
     ['unknown_element', 'The element could not be found.'],
@@ -67,7 +68,7 @@ describe('parseSseFrame', () => {
     const frame = 'event: error\ndata: ' + JSON.stringify({ detail: 'provider diagnostic', code })
     try {
       vi.stubGlobal('navigator', { languages: ['en'] })
-      expect(parseSseFrame(frame)).toEqual({ type: 'error', detail: message })
+      expect(parseSseFrame(frame)).toEqual({ type: 'error', code, detail: message })
       vi.stubGlobal('navigator', { languages: ['zh'] })
       expect(parseSseFrame(frame)).toMatchObject({ type: 'error', detail: expect.stringMatching(/[\u3400-\u9fff]/) })
     } finally { vi.unstubAllGlobals() }

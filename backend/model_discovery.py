@@ -8,7 +8,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from backend.api.errors import ApiError
-from revit_harness.llm import clean_surrogates
+from revit_harness.embed import clean_surrogates
 
 TIMEOUT = 10.0
 MAX_BYTES = 2 * 1024 * 1024

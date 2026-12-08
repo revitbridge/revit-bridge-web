@@ -5,7 +5,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
-from revit_harness.errors import ApiError as HarnessError
+from revit_harness.embed import ApiError as HarnessError
 
 from revit_bridge import execution
 

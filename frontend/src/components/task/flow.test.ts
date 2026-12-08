@@ -5,7 +5,7 @@ import { createTaskFlow, usageOf } from './flow'
 
 async function* stream(...frames: HostEvent[]) { yield* frames }
 const session: HostEvent = { type: 'session', id: 'thread-a' }
-const spec: HostEvent = { type: 'spec', card: 'Create Roof', spec: { task: 'Create roof level',
+const spec: HostEvent = { type: 'spec', card_id: 'roof-card', card: 'Create Roof', spec: { task: 'Create roof level',
   action: { kind: 'run_tool', tool: 'create_level' }, parameters: [], interpretations: [] },
   errors: [], reconcile: { ready: true, questions: [], conflicts: [], interpretations_required: [] } }
 const done: HostEvent = { type: 'done' }
@@ -13,6 +13,45 @@ const usage: HostEvent = { type: 'usage', role: 'planner', model: 'test-model', 
   input: 5, output: 2, cache_write: null, cache_read: null, ms: 1 }
 
 describe('harness chat streams', () => {
+  it('only accepts decisions for a rendered card with its own id', async () => {
+    const send = vi.fn()
+      .mockReturnValueOnce(stream(session, { ...spec, card_id: undefined }, done))
+      .mockReturnValueOnce(stream(session, spec, done))
+    const approval = vi.fn(() => stream(done))
+    const flow = createTaskFlow(send, approval)
+    await flow.send('Card without an id')
+    expect(flow.store.getState().card).toBe(-1)
+    await flow.send('Roof')
+    await flow.decide('approve', 'older-card')
+    expect(approval).not.toHaveBeenCalled()
+    await flow.decide('decline', 'roof-card')
+    expect(approval).toHaveBeenCalledOnce()
+  })
+
+  it('shows a localized busy message on HTTP 503 sessions_full', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: 'sessions_full' }, { status: 503 })))
+    vi.stubGlobal('navigator', { languages: ['zh'] })
+    try {
+      const flow = createTaskFlow(chatEvents, approvalEvents)
+      await flow.send('Start a session')
+      expect(flow.store.getState().messages.at(-1)?.content).toBe('主机繁忙, 请稍后重试.')
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it.each(['http', 'stream'])('retires a card already decided in another tab (%s)', async transport => {
+    const refusal = transport === 'http' ? Response.json({ error: 'not_ready' }, { status: 422 })
+      : new Response('event: error\ndata: {"code":"not_ready"}\n\nevent: done\ndata: [DONE]\n\n')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(refusal))
+    try {
+      const flow = createTaskFlow(() => stream(session, spec, done), approvalEvents)
+      await flow.send('Create Roof')
+      await flow.decide('approve', 'roof-card')
+      expect(flow.store.getState().card).toBe(-1)
+      expect(flow.store.getState().messages.at(-1)?.content).toBe('There is no ready card to confirm.')
+      expect(flow.store.getState().messages.at(-1)?.receipt).toBeUndefined()
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('keeps explicit picks pending when only the selection omission reached the page', async () => {
     const send = () => stream(session, { type: 'context', data: { selection_omitted: true } },
       { type: 'error', detail: 'Could not reach Revit.' }, done)
@@ -49,7 +88,7 @@ describe('harness chat streams', () => {
       const flow = createTaskFlow(chatEvents, approvalEvents)
       await flow.send('First request')
       if (route === 'turn') await flow.send('Continue')
-      else await flow.decide('approve')
+      else await flow.decide('approve', 'roof-card')
       expect(fetch.mock.calls[1][0]).toBe(route === 'turn' ? '/api/chat' : '/api/chat/expired/approval')
       expect(flow.store.getState().sessionId).toBeNull()
       expect(flow.store.getState().messages.at(-1)?.content).toBe('This session ended. Your next message will start a new session.')
@@ -72,9 +111,9 @@ describe('harness chat streams', () => {
     expect(approve).not.toHaveBeenCalled()
     expect(flow.store.getState().messages[1].proposal).toEqual(spec)
     expect(usageOf(flow.store.getState()).session).toEqual([usage])
-    await flow.decide(decision)
-    await flow.decide(decision)
-    expect(approve).toHaveBeenCalledExactlyOnceWith('thread-a', decision, expect.any(AbortSignal))
+    await flow.decide(decision, 'roof-card')
+    await flow.decide(decision, 'roof-card')
+    expect(approve).toHaveBeenCalledExactlyOnceWith('thread-a', decision, 'roof-card', expect.any(AbortSignal))
     expect(send).toHaveBeenCalledTimes(1)
     expect(flow.store.getState().messages.at(-1)?.content).toBe(decision === 'approve' ? 'Created Roof.' : 'Card declined.')
     expect(flow.store.getState().messages.at(-1)?.receipt).toEqual(decision === 'approve' ? result : undefined)

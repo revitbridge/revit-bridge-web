@@ -12,7 +12,7 @@
           "chat"
         ],
         "summary": "Chat",
-        "description": "Start or continue a thread on the selected device.",
+        "description": "Start or continue a thread on the selected device.\n\nThe spec event includes card_id and, for selection-target cards, selection_count.\nWith capture disabled, the host omits sketch images and the harness disables image\nattachments (images_disabled) and the look tool.",
         "operationId": "chat_api_chat_post",
         "parameters": [
           {
@@ -56,7 +56,7 @@
           "400": {
             "description": "Refused as requested (confirmation_required, invalid_category, unknown_kind, blocked, no_validator)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -66,7 +66,7 @@
           "403": {
             "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -74,9 +74,9 @@
             }
           },
           "404": {
-            "description": "Not found (unknown_tool, unknown_evidence)",
+            "description": "Unknown or expired thread (unknown_session)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -86,7 +86,7 @@
           "409": {
             "description": "Would change what must stay (builtin_read_only: built-in packs are read-only; pack_exists: a user pack of that name exists, import with overwrite=true to replace it)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -96,7 +96,7 @@
           "422": {
             "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -106,7 +106,7 @@
           "429": {
             "description": "Too many requests from this address (rate_limited)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -114,9 +114,9 @@
             }
           },
           "503": {
-            "description": "No Revit add-in answers (revit_unreachable)",
+            "description": "Revit unavailable or host busy (revit_unreachable, chat_busy, sessions_full)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -132,7 +132,7 @@
           "chat"
         ],
         "summary": "Approval",
-        "description": "Decide the current card and stream its execution and report.",
+        "description": "Approve or decline the displayed card. A missing card_id returns HTTP 422.\n\nA stale card_id yields an SSE error with code card_changed and preserves the pending\ncard. If the target selection changed, approval yields selection_changed and clears\nthe card. Neither refusal executes the pack.",
         "operationId": "approval_api_chat__session_id__approval_post",
         "parameters": [
           {
@@ -185,7 +185,7 @@
           "400": {
             "description": "Refused as requested (confirmation_required, invalid_category, unknown_kind, blocked, no_validator)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -195,7 +195,7 @@
           "403": {
             "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -203,9 +203,9 @@
             }
           },
           "404": {
-            "description": "Not found (unknown_tool, unknown_evidence)",
+            "description": "Unknown or expired thread (unknown_session)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -215,7 +215,7 @@
           "409": {
             "description": "Would change what must stay (builtin_read_only: built-in packs are read-only; pack_exists: a user pack of that name exists, import with overwrite=true to replace it)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -223,9 +223,9 @@
             }
           },
           "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
+            "description": "Invalid approval body (invalid_args) or no pending card (not_ready)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -235,7 +235,7 @@
           "429": {
             "description": "Too many requests from this address (rate_limited)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -243,9 +243,9 @@
             }
           },
           "503": {
-            "description": "No Revit add-in answers (revit_unreachable)",
+            "description": "Revit unavailable or host busy (revit_unreachable, chat_busy)",
             "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
@@ -4650,12 +4650,19 @@
               "decline"
             ],
             "title": "Decision"
+          },
+          "card_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Card Id",
+            "description": "The card_id from the displayed spec event."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "decision"
+          "decision",
+          "card_id"
         ],
         "title": "Approval"
       },

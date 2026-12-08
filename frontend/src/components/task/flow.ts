@@ -48,7 +48,7 @@ export function usageOf(t: Transcript): { turn: UsageEvent[]; session: UsageEven
   return { turn: replies.slice(Math.max(first, 0)).flatMap(calls), session: replies.flatMap(calls) }
 }
 
-export function createTaskFlow(events: EventSource, approval: (sid: string, decision: Decision, signal?: AbortSignal) => AsyncIterable<HostEvent>) {
+export function createTaskFlow(events: EventSource, approval: (sid: string, decision: Decision, cardId: string, signal?: AbortSignal) => AsyncIterable<HostEvent>) {
   const empty = () => ({ messages: [] as ChatMessage[], sessionId: null as string | null, streaming: false,
     card: -1, selectionRevision: 0, ended: false })
   const store = createStore(empty)
@@ -73,7 +73,7 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
             updateLast(m => ({ ...m, trace: [...(m.trace ?? []), e] }))
             break
           case 'spec':
-            store.setState({ card: e.reconcile?.ready && !e.errors.length ? store.getState().messages.length - 1 : -1 })
+            store.setState({ card: e.card_id && e.reconcile?.ready && !e.errors.length ? store.getState().messages.length - 1 : -1 })
             updateLast(m => ({ ...m, proposal: e }))
             break
           case 'execution':
@@ -91,6 +91,9 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
             updateLast(m => ({ ...m, [e.type === 'context' ? 'attachment' : 'look']: e.data }))
             break
           case 'error':
+            if (decision && (e.code === 'card_changed' || e.code === 'selection_changed' || e.code === 'not_ready')) {
+              store.setState({ card: -1 })
+            }
             updateLast(m => ({ ...m, content: [m.content, e.detail].filter(Boolean).join('\n') }))
             return false
           case 'done':
@@ -107,6 +110,7 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
           messages: s.messages.map(m => m.form && !m.answered ? { ...m, answered: 'invalid' } : m) }))
         updateLast(m => ({ ...m, content: uiText('This session ended. Your next message will start a new session.') }))
       } else if (!isAbortError(error)) {
+        if (decision && error instanceof BridgeApiError && error.code === 'not_ready') store.setState({ card: -1 })
         const message = error instanceof BridgeApiError && error.code ? chatErrorMessage(error.code) : getErrorMessage(error)
         updateLast(m => ({ ...m, content: [m.content, message].filter(Boolean).join('\n') }))
       }
@@ -139,11 +143,11 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
     }
   }
 
-  async function decide(decision: Decision) {
+  async function decide(decision: Decision, cardId: string) {
     const s = store.getState()
-    if (s.streaming || s.card < 0 || !s.sessionId) return
+    if (s.streaming || !s.sessionId || s.messages[s.card]?.proposal?.card_id !== cardId) return
     controller = new AbortController()
-    await consume(approval(s.sessionId, decision, controller.signal), decision)
+    await consume(approval(s.sessionId, decision, cardId, controller.signal), decision)
   }
   return { store, send, decide, abort: () => controller?.abort(), reset: () => { if (!store.getState().streaming) store.setState(empty()) } }
 }

@@ -1,15 +1,17 @@
 """Bring-your-own-model chat: header precedence, streaming, no key at rest."""
 from __future__ import annotations
 
+import ast
 import asyncio
-from contextlib import closing
+from contextlib import ExitStack, closing
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 import json
 
 import pytest
 import httpx
-from revit_harness.errors import ApiError as HarnessError
+from revit_harness.embed import ApiError as HarnessError, Service
 
 from backend.api import bridge, chat as chat_api
 from backend.chat_service import Scopes, WebModels, model_request
@@ -88,8 +90,83 @@ def start(client, text, headers=HEADERS, **body):
     return reply.headers["x-session-id"], frames
 
 
-def decide(client, sid, decision, headers):
-    return client.post(f"/api/chat/{sid}/approval", headers=headers, json={"decision": decision})
+def decide(client, sid, decision, card_id, headers=HEADERS):
+    return client.post(f"/api/chat/{sid}/approval", headers=headers, json={"decision": decision, "card_id": card_id})
+
+
+def test_host_imports_only_the_harness_embed_api():
+    for path in Path("backend").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            else:
+                continue
+            for module in modules:
+                if module.split(".")[0] == "revit_harness":
+                    assert module == "revit_harness.embed", (path, node.lineno, module)
+
+
+@pytest.mark.parametrize("decision", ["approve", "decline"])
+def test_stale_tab_cannot_decide_the_replacement_card(local_chat, model, revit, decision):
+    first = {**HEADERS, "User-Agent": "designer-tab-a"}
+    second = {**HEADERS, "User-Agent": "designer-tab-b"}
+    propose(model, "Roof")
+    sid, frames = start(local_chat, "Create level Roof at 6000 mm", first)
+    card_a, = events(frames, "spec")
+    propose(model, "Mezzanine")
+    _, frames = start(local_chat, "Create level Mezzanine at 6000 mm", second, session_id=sid)
+    card_b, = events(frames, "spec")
+    assert card_a["card_id"] != card_b["card_id"]
+    before = len(revit.requests)
+    stale = decide(local_chat, sid, decision, card_a["card_id"], first)
+    frames = sse(stale.text)
+    assert stale.status_code == 200 and [name for name, _ in frames] == ["error", "done"]
+    assert events(frames, "error")[0]["code"] == "card_changed"
+    assert len(revit.requests) == before
+    accepted = decide(local_chat, sid, "approve", card_b["card_id"], second)
+    receipt, = events(sse(accepted.text), "execution")
+    assert receipt["success"]
+    writes = [r["params"]["code"] for r in revit.requests if "Level.Create(" in r["params"].get("code", "")]
+    assert len(writes) == 1 and "Mezzanine" in writes[0]
+
+
+def test_approval_requires_card_id(local_chat, model, revit):
+    propose(model, "Roof")
+    sid, frames = start(local_chat, "Create level Roof at 6000 mm")
+    before = len(revit.requests)
+    reply = local_chat.post(f"/api/chat/{sid}/approval", headers=HEADERS, json={"decision": "approve"})
+    assert reply.status_code == 422 and reply.json()["error"] == "invalid_args"
+    assert len(revit.requests) == before
+    assert decide(local_chat, sid, "decline", events(frames, "spec")[0]["card_id"]).is_success
+
+
+def test_empty_thread_exists_before_its_first_turn(local_chat, model):
+    pool = local_chat.app.state.chat_scopes
+    scope = pool.acquire(None)
+    sid = local_chat.portal.call(scope.service.thread_start)["thread_id"]
+    pool.release(scope)
+    refused = decide(local_chat, sid, "approve", "no-card")
+    assert refused.status_code == 422 and refused.json()["error"] == "not_ready"
+    model.turns.append(text_turn("Hello"))
+    assert start(local_chat, "First turn", session_id=sid)[0] == sid
+
+
+def test_sessions_full_reaches_the_browser_before_streaming(local_chat, model):
+    pool = local_chat.app.state.chat_scopes
+    scope = pool.acquire(None)
+    try:
+        with ExitStack() as active_turns:
+            # Each held turn makes its session ineligible for harness eviction.
+            for _ in range(300):
+                sid = local_chat.portal.call(scope.service.thread_start)["thread_id"]
+                active_turns.enter_context(scope.service.harness.find_session(sid).bridge_turn)
+            reply = local_chat.post("/api/chat", headers={**HEADERS, "Accept-Language": "zh"}, json={"message": "Hi"})
+    finally:
+        pool.release(scope)
+    assert reply.status_code == 503 and reply.json() == {"error": "sessions_full", "message": "主机繁忙, 请稍后重试."}
+    assert not model.requests
 
 
 def test_local_service_worker_inherits_request_and_logs_usage(local_chat, model, monkeypatch, caplog):
@@ -149,33 +226,33 @@ def test_cloud_devices_cannot_share_threads_cards_or_execution(client, model):
             project = model.requests[-1]["messages"][-1]["content"]
             assert f'"title":"{name}"' in project.replace(" ", "")
             assert ("South" if name == "North" else "North") not in prompt
-            sessions.append(sid)
-        north, south = sessions
+            sessions.append((sid, events(frames, "spec")[0]["card_id"]))
+        (north, north_card), (south, south_card) = sessions
         assert north != south
         model.turns.append(text_turn("No card"))
         second, _ = start(client, "Read project information", {**HEADERS, **a})
-        assert decide(client, second, "approve", a).status_code == 422
-        assert decide(client, north, "approve", b).status_code == 404
-        assert decide(client, "unknown-thread", "approve", a).status_code == 404
+        assert decide(client, second, "approve", north_card, a).status_code == 422
+        assert decide(client, north, "approve", north_card, b).status_code == 404
+        assert decide(client, "unknown-thread", "approve", north_card, a).status_code == 404
         assert client.post("/api/chat", json={"message": "yes", "session_id": north}, headers=b).status_code == 404
         _, frames = start(client, "yes", {**HEADERS, **a}, session_id=north)
         assert not events(frames, "execution")
         assert all(not any("Level.Create(" in code for code in history) for history in calls.values())
-        result = decide(client, north, "approve", a)
+        result = decide(client, north, "approve", north_card, a)
         frames = sse(result.text)
         assert result.headers["x-session-id"] == north and frames[-1][0] == "done"
         receipt, = events(frames, "execution")
         assert tokens(frames) and receipt["evidence_id"]
         record = bridge.get_ledger().get(receipt["evidence_id"])
         assert a["X-Device-Id"] in str(record) and "designer:app:web" in str(record)
-        assert decide(client, north, "approve", a).status_code == 422
+        assert decide(client, north, "approve", north_card, a).status_code == 422
         assert sum("Level.Create(" in c for c in calls["North"]) == 1
-        assert decide(client, south, "decline", b).is_success
-        assert decide(client, south, "approve", b).status_code == 422
+        assert decide(client, south, "decline", south_card, b).is_success
+        assert decide(client, south, "approve", south_card, b).status_code == 422
         assert not any("Level.Create(" in c for c in calls["South"])
 
 
-@pytest.mark.parametrize("path,body", [("/api/chat", {"message": "hello"}), ("/api/chat/other/approval", {"decision": "approve"})])
+@pytest.mark.parametrize("path,body", [("/api/chat", {"message": "hello"}), ("/api/chat/other/approval", {"decision": "approve", "card_id": "other-card"})])
 def test_cloud_chat_device_credentials(client, device, path, body):
     credentials = device[0]
     for headers in ({}, {"X-Device-Id": credentials["X-Device-Id"]}, {**credentials, "X-Device-Key": "wrong"}):
@@ -202,6 +279,30 @@ def test_scope_eviction_protects_an_active_lease(env):
     pool.idle_seconds = 0
     pool.acquire("d")
     assert set(pool.entries) == {"a", "d"} and pool.entries["a"] is active
+
+
+@pytest.mark.parametrize("pending", ["spec", "questions"])
+@pytest.mark.parametrize("idle_seconds", [7200, 0])
+def test_idle_scope_awaiting_designer_is_evicted_last(local_chat, model, pending, idle_seconds):
+    pool = local_chat.app.state.chat_scopes = Scopes(cap=2)
+    model.turns.append(text_turn("Hi"))
+    start(local_chat, "Hello")
+    if pending == "spec":
+        propose(model, "Roof")
+        message = "Create level Roof at 6000 mm"
+    else:
+        model.turns.append(tool_turn(("ask", {"questions": [{"id": "level", "text": "Which level?",
+            "options": [{"label": name, "value": name} for name in ("L1", "L2")]}]})))
+        message = "Choose a level"
+    _, frames = start(local_chat, message)
+    assert events(frames, pending)
+    pool.release(pool.acquire("idle"))
+    pool.idle_seconds = idle_seconds
+    pool.acquire("active")
+    assert set(pool.entries) == {None, "active"}
+    pool.acquire("new")
+    assert set(pool.entries) == {"new", "active"}
+
 
 def test_active_turn_survives_scope_pressure(client, model, monkeypatch):
     pool = client.app.state.chat_scopes = Scopes(cap=1, idle_seconds=0)
@@ -281,7 +382,7 @@ def test_idle_scope_keeps_pending_card_for_two_hours(local_chat, model, monkeypa
     sid, frames = start(local_chat, "Create level Roof at 6000 mm")
     assert events(frames, "spec")[0]["reconcile"]["ready"]
     monkeypatch.setattr(chat_service, "monotonic", lambda: 7199)
-    assert decide(local_chat, sid, "decline", HEADERS).status_code == 200
+    assert decide(local_chat, sid, "decline", events(frames, "spec")[0]["card_id"]).status_code == 200
 
 
 @pytest.mark.parametrize("approval", [False, True])
@@ -289,7 +390,7 @@ def test_expired_session_returns_unknown_session(local_chat, model, approval):
     model.turns.append(text_turn("Hello"))
     sid, _ = start(local_chat, "Hi")
     local_chat.app.state.chat_scopes.entries.clear()
-    resp = (decide(local_chat, sid, "approve", HEADERS) if approval else
+    resp = (decide(local_chat, sid, "approve", "expired-card") if approval else
             local_chat.post("/api/chat", headers=HEADERS, json={"message": "Continue", "session_id": sid}))
     assert resp.status_code == 404 and resp.json()["error"] == "unknown_session"
 
@@ -341,7 +442,6 @@ def test_selection_omission_reaches_page_if_harness_fails_before_context():
 
 
 def test_unexpected_stream_exception_is_logged_and_generic(local_chat, model, monkeypatch, caplog):
-    from revit_harness.service import Service
     message = "Private request text"
     key = HEADERS["X-LLM-Key"]
 
@@ -376,7 +476,7 @@ def test_cloud_admin_can_drive_device_and_approval_uses_the_chat_rate_limit(env,
         propose(model, "Roof")
         sid, frames = start(client, "Create level Roof at 6000 mm", {**admin, **HEADERS})
         assert events(frames, "spec")
-        assert decide(client, sid, "approve", admin).status_code == 429
+        assert decide(client, sid, "approve", events(frames, "spec")[0]["card_id"], admin).status_code == 429
         assert not events(frames, "execution")
 
 def test_local_read_stream_contains_tool_activity_and_two_usage_rows(local_chat, model):

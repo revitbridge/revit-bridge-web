@@ -5,12 +5,11 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from revit_bridge.mentions import MAX_MENTIONS
-from revit_harness.errors import ApiError as HarnessError
-from revit_harness.llm import LLMError, has_credential
-from revit_harness.questions import DesignerAnswers
+from revit_harness.embed import ApiError as HarnessError
+from revit_harness.embed import DesignerAnswers, LLMError, has_credential
 
 from backend import models_file
 from backend.api import bridge
@@ -42,6 +41,7 @@ class ChatRequest(BaseModel):
 class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "decline"]
+    card_id: str = Field(min_length=1, description="The card_id from the displayed spec event.")
 
 
 async def bind_request(request: Request, x_run_label: str | None = Header(None)):
@@ -160,13 +160,28 @@ def response(request, sid, frames, message, *, selection_omitted=False):
     return ChatStream(stream(), headers={"X-Session-Id": sid, "Cache-Control": "no-cache"})
 
 
-@router.post("/chat", response_class=ChatStream, responses=responses(400, 403, 404, 409, 422, 429, 503))
+# The successful response streams SSE. Errors raised before streaming use HTTP JSON.
+CHAT_RESPONSES = responses(400, 403, 404, 409, 422, 429, 503)
+CHAT_RESPONSES[200] = {"content": {ChatStream.media_type: {"schema": {"type": "string"}}}}
+CHAT_RESPONSES[404]["description"] = "Unknown or expired thread (unknown_session)"
+CHAT_RESPONSES[503]["description"] = "Revit unavailable or host busy (revit_unreachable, chat_busy)"
+
+
+@router.post("/chat", response_class=Response, responses={
+    **CHAT_RESPONSES,
+    503: {**CHAT_RESPONSES[503], "description": "Revit unavailable or host busy (revit_unreachable, chat_busy, sessions_full)"},
+})
 async def chat(req: ChatRequest, request: Request, service=Depends(scope_lease)):
-    """Start or continue a thread on the selected device."""
+    """Start or continue a thread on the selected device.
+
+    The spec event includes card_id and, for selection-target cards, selection_count.
+    With capture disabled, the host omits sketch images and the harness disables image
+    attachments (images_disabled) and the look tool.
+    """
     if not req.message.strip() or (req.answers and (not req.session_id or req.current_selection or req.sketch)):
         raise ApiError(422, "invalid_args")
-    if req.session_id:
-        service.turn_count(req.session_id)
+    if req.session_id and not service.has_thread(req.session_id):
+        raise ApiError(404, "unknown_session")
     await planner()
     context, selection_omitted = await context_items(req)
     language = request.headers.get("accept-language")
@@ -177,10 +192,20 @@ async def chat(req: ChatRequest, request: Request, service=Depends(scope_lease))
     return response(request, sid, frames, req.message, selection_omitted=selection_omitted)
 
 
-@router.post("/chat/{session_id}/approval", response_class=ChatStream, responses=responses(400, 403, 404, 409, 422, 429, 503))
+@router.post("/chat/{session_id}/approval", response_class=Response, responses={
+    **CHAT_RESPONSES,
+    422: {**CHAT_RESPONSES[422], "description": "Invalid approval body (invalid_args) or no pending card (not_ready)"},
+})
 async def approval(session_id: str, body: Approval, request: Request, service=Depends(scope_lease)):
-    """Decide the current card and stream its execution and report."""
-    service.turn_count(session_id)
+    """Approve or decline the displayed card. A missing card_id returns HTTP 422.
+
+    A stale card_id yields an SSE error with code card_changed and preserves the pending
+    card. If the target selection changed, approval yields selection_changed and clears
+    the card. Neither refusal executes the pack.
+    """
+    if not service.has_thread(session_id):
+        raise ApiError(404, "unknown_session")
     if not service.has_pending_card(session_id):
         raise ApiError(422, "not_ready", "There is no ready card.")
-    return response(request, session_id, service.approval_respond(session_id, body.decision), body.decision)
+    frames = service.approval_respond(session_id, body.decision, expected=body.card_id)
+    return response(request, session_id, frames, body.decision)

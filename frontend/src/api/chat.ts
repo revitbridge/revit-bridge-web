@@ -62,7 +62,8 @@ const errorMessages = new Map([
   ['not_ready', 'There is no ready card to confirm.'],
   ['turn_in_progress', 'A turn is already in progress.'],
   ['selection_changed', 'The selection changed. Select the elements again.'],
-  ['card_changed', 'The card changed. Review the current card.'],
+  ['card_changed', 'This card is out of date. Review the latest card.'],
+  ['sessions_full', 'The host is busy. Try again shortly.'],
   ['images_disabled', 'Image input is disabled.'],
   ['no_vision_model', 'No vision model is available.'],
   ['unknown_element', 'The element could not be found.'],
@@ -88,7 +89,10 @@ export function parseSseFrame(frame: string): HostEvent | null {
   if (data.trim() === '[DONE]' || event === 'done') return { type: 'done' }
   let parsed: unknown
   try { parsed = JSON.parse(data) } catch { parsed = undefined }
-  if (event === 'error') return { type: 'error', detail: chatErrorMessage(isRecord(parsed) && parsed.code) }
+  if (event === 'error') {
+    const code = isRecord(parsed) && typeof parsed.code === 'string' ? parsed.code : undefined
+    return { type: 'error', code, detail: chatErrorMessage(code) }
+  }
   if ((event === 'context' || event === 'look') && isRecord(parsed)) return { type: event, data: parsed }
   if (event === 'spec') {
     if (!isRecord(parsed) || !isRecord(parsed.spec)) return null
@@ -99,6 +103,9 @@ export function parseSseFrame(frame: string): HostEvent | null {
       errors: (Array.isArray(parsed.errors) ? parsed.errors : []) as SpecError[],
       reconcile: isRecord(parsed.reconcile) ? (parsed.reconcile as unknown as ReconcileResult) : null,
     }
+    if (typeof parsed.card_id === 'string') spec.card_id = parsed.card_id
+    const selected = count(parsed.selection_count)
+    if (selected !== null) spec.selection_count = selected
     if (isRecord(parsed.reconcile_error) && typeof parsed.reconcile_error.error === 'string') {
       spec.reconcile_error = parsed.reconcile_error as { error: string; message?: string }
     }
@@ -149,8 +156,8 @@ export async function* chatEvents(request: HostRequest, signal?: AbortSignal): A
   yield* streamEvents('/api/chat', { ...request, mentions: request.mentions?.length ? request.mentions : undefined }, signal)
 }
 
-export async function* approvalEvents(sessionId: string, decision: 'approve' | 'decline', signal?: AbortSignal) {
-  yield* streamEvents(`/api/chat/${encodeURIComponent(sessionId)}/approval`, { decision }, signal)
+export async function* approvalEvents(sessionId: string, decision: 'approve' | 'decline', cardId: string, signal?: AbortSignal) {
+  yield* streamEvents(`/api/chat/${encodeURIComponent(sessionId)}/approval`, { decision, card_id: cardId }, signal)
 }
 
 async function* streamEvents(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<HostEvent> {

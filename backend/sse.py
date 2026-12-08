@@ -1,6 +1,6 @@
 import json
 
-from revit_harness.llm import clean_surrogates
+from revit_harness.embed import clean_surrogates
 
 
 def format_sse(data: str) -> str:

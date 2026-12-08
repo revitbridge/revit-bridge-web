@@ -3,9 +3,9 @@ import pytest
 from backend import chat_context
 from backend.api import bridge
 
-from tests.chat_helpers import HEADERS, events, model
-from tests.fake_model import text_turn
-from tests.test_chat import start
+from tests.chat_helpers import HEADERS, events, model, sse
+from tests.fake_model import text_turn, tool_turn
+from tests.test_chat import decide, start
 from tests.test_deploy_mode import LOCAL
 from tests.test_mentions import picker
 from tests.test_selection_capture import STATE, native
@@ -21,6 +21,39 @@ def many(picker, count=21):
     native(picker["fake"], {STATE: lambda _: dict(state)})
     return state
 
+
+@pytest.mark.parametrize("count,mentions,change", [
+    (20, [{"kind": "element", "id": 100, "document_id": "fake-document"}], None),
+    (21, [], "membership"),
+    (20, [{"kind": "level", "id": 1}], "document"),
+])
+def test_selection_target_card_checks_the_attached_selection_at_approval(local_env, make_client, picker, model,
+                                                                        count, mentions, change):
+    observed = many(picker, count)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    model.turns.append(tool_turn(("run", {"tool": "rotate_elements", "params": {"angle": 90}, "task": "Rotate selection"})))
+    with make_client(**LOCAL) as client:
+        sid, frames = start(client, "Rotate the selected elements 90 degrees", current_selection=observed, mentions=mentions)
+        assert events(frames, "context")[0]["counts"]["elements"] == count
+        card, = events(frames, "spec")
+        assert card["selection_count"] == count and card["reconcile"]["ready"]
+        if change == "membership":
+            picker["selection"] = [*picker["selection"][:-1], {"id": 999}]
+        elif change == "document":
+            picker["document_id"] = "other-document"
+        response = decide(client, sid, "approve", card["card_id"])
+        assert response.status_code == 200
+        frames = sse(response.text)
+        writes = [r for r in picker["fake"].requests if "RotateElement" in r["params"].get("code", "")]
+        if change:
+            assert [name for name, _ in frames] == ["error", "done"]
+            assert events(frames, "error")[0]["code"] == "selection_changed"
+            assert not writes
+            again = decide(client, sid, "approve", card["card_id"])
+            assert again.status_code == 422 and again.json()["error"] == "not_ready"
+        else:
+            receipt, = events(frames, "execution")
+            assert receipt["success"] and len(writes) == 1
 
 
 def test_verified_pages_use_the_observed_count(local_env, make_client, picker, model):

@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import httpx
-from revit_harness.llm import LLMError, completions_url, has_credential
+from revit_harness.embed import LLMError, completions_url, has_credential
 
 from backend.config import WebSettings
 
