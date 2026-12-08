@@ -3,6 +3,7 @@ import { EXTRA_ROLES } from '../config'
 
 const zh: Record<string, string> = {
   "Could not reach Revit.": "无法连接 Revit.",
+  "Could not reach Revit. Reconnect and retry this card.": "无法连接 Revit. 重新连接后可重试这张任务卡.",
   "The task card is invalid.": "任务卡无效.",
   "There is no ready card to confirm.": "当前没有可确认的任务卡.",
   "A turn is already in progress.": "上一轮对话仍在进行.",
@@ -10,6 +11,7 @@ const zh: Record<string, string> = {
   "This card is out of date. Review the latest card.": "这张任务卡已过期, 请查看最新的任务卡.",
   "The host is busy. Try again shortly.": "主机繁忙, 请稍后重试.",
   "Selected elements: {0}": "已选构件数量: {0}",
+  "Selection set by the assistant in this conversation ({0})": "本次对话中由助手设置的选择 ({0})",
   "Image input is disabled.": "图像输入已关闭.",
   "No vision model is available.": "没有可用的视觉模型.",
   "The element could not be found.": "找不到该构件.",
@@ -234,6 +236,7 @@ const zh: Record<string, string> = {
   "Compile failed": "编译失败",
   "Compiled": "编译通过",
   "complete": "完成",
+  "Confirm": "确认",
   "Confirm and run": "确认并执行",
   "Confirm and run in Revit": "确认并在 Revit 中执行",
   "Confirm delete": "确认删除",
@@ -726,7 +729,11 @@ const zh: Record<string, string> = {
 }
 
 export function uiText(english: string, ...values: unknown[]): string {
-  const label = browserLanguage() === 'zh' && Object.hasOwn(zh, english) ? zh[english] : english
+  return textIn(browserLanguage(), english, ...values)
+}
+
+export function textIn(language: string, english: string, ...values: unknown[]): string {
+  const label = language === 'zh' && Object.hasOwn(zh, english) ? zh[english] : english
   return values.length ? label.replace(/\{(\d+)\}/g, (_, i: string) => String(values[Number(i)])) : label
 }
 

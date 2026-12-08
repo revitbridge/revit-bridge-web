@@ -108,6 +108,21 @@ def test_host_imports_only_the_harness_embed_api():
                     assert module == "revit_harness.embed", (path, node.lineno, module)
 
 
+def test_backend_uses_only_public_service_methods():
+    methods = {"has_thread", "has_pending_card", "thread_start", "turn_start", "approval_respond",
+               "any_awaiting_designer"}
+    internals = {"threads", "find_session", "ready_card", "pending_form"}
+    for path in Path("backend").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in internals, (path, node.lineno, node.attr)
+                receiver = node.value
+                name = receiver.id if isinstance(receiver, ast.Name) else getattr(receiver, "attr", None)
+                if name in {"service", "Service"}:
+                    assert node.attr in methods, (path, node.lineno, node.attr)
+                assert name not in {"harness", "Harness"}, (path, node.lineno, node.attr)
+
+
 @pytest.mark.parametrize("decision", ["approve", "decline"])
 def test_stale_tab_cannot_decide_the_replacement_card(local_chat, model, revit, decision):
     first = {**HEADERS, "User-Agent": "designer-tab-a"}
@@ -242,7 +257,10 @@ def test_cloud_devices_cannot_share_threads_cards_or_execution(client, model):
         frames = sse(result.text)
         assert result.headers["x-session-id"] == north and frames[-1][0] == "done"
         receipt, = events(frames, "execution")
-        assert tokens(frames) and receipt["evidence_id"]
+        report = tokens(frames)
+        assert receipt["evidence_id"] and receipt["validation"]["checks"]
+        for check in receipt["validation"]["checks"]:
+            assert report.count(check["name"] + ":") == 1
         record = bridge.get_ledger().get(receipt["evidence_id"])
         assert a["X-Device-Id"] in str(record) and "designer:app:web" in str(record)
         assert decide(client, north, "approve", north_card, a).status_code == 422
@@ -383,6 +401,24 @@ def test_idle_scope_keeps_pending_card_for_two_hours(local_chat, model, monkeypa
     assert events(frames, "spec")[0]["reconcile"]["ready"]
     monkeypatch.setattr(chat_service, "monotonic", lambda: 7199)
     assert decide(local_chat, sid, "decline", events(frames, "spec")[0]["card_id"]).status_code == 200
+
+
+@pytest.mark.parametrize("elapsed", [7199, 7200])
+def test_plain_conversation_scope_expires_at_two_hours(local_chat, model, monkeypatch, elapsed):
+    from backend import chat_service
+    monkeypatch.setattr(chat_service, "monotonic", lambda: 0)
+    model.turns.append(text_turn("Hello"))
+    sid, frames = start(local_chat, "Hi")
+    assert tokens(frames) == "Hello" and not events(frames, "spec")
+
+    monkeypatch.setattr(chat_service, "monotonic", lambda: elapsed)
+    model.turns.append(text_turn("Welcome back"))
+    reply = local_chat.post("/api/chat", headers=HEADERS, json={"message": "Continue", "session_id": sid})
+    if elapsed == 7199:
+        assert reply.status_code == 200 and reply.headers["x-session-id"] == sid
+        assert tokens(sse(reply.text)) == "Welcome back"
+    else:
+        assert reply.status_code == 404 and reply.json()["error"] == "unknown_session"
 
 
 @pytest.mark.parametrize("approval", [False, True])

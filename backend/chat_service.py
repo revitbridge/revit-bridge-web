@@ -85,12 +85,7 @@ class Scope:
     users: int = 0
 
     def awaiting_designer(self) -> bool:
-        harness = self.service.harness
-        for sid in self.service.threads:
-            session = harness.find_session(sid, touch=False)
-            if session and (session.ready_card or session.pending_form):
-                return True
-        return False
+        return self.service.any_awaiting_designer()
 
 
 class Scopes:

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 import { approvalEvents, chatEvents } from '../../api/chat'
 import { useSessionStore } from '../../store'
-import { uiText } from '../../utils/strings'
+import { textIn, uiText } from '../../utils/strings'
+import type { HostEvent } from '../../types/api'
 import { TokenPanel } from '../hostv2/trace'
 import ChatPanel from '../task/ChatPanel'
 import { ExecutionView } from '../task/ExecutionPanel'
@@ -13,6 +14,18 @@ import type { SelectionSupport } from '../task/useSelectionState'
 let shared: { device: string; flow: ReturnType<typeof createTaskFlow> } | undefined
 
 type Props = { initialTool?: string; events?: EventSource; support?: SelectionSupport }
+
+function CardText({ proposal }: { proposal: Extract<HostEvent, { type: 'spec' }> }) {
+  const { card, spec, selection_count, assistant_selection } = proposal
+  const count = selection_count ?? assistant_selection?.count
+  if (count === undefined) return <p>{card}</p>
+  const labels: [string, string | number][] = [['Selected elements: {0}', count]]
+  if (assistant_selection) labels.push(['Selection set by the assistant in this conversation ({0})', assistant_selection.tool])
+  // The harness may already have included these lines before the card notes.
+  const embedded = labels.map(([key, value]) => textIn(spec.language ?? 'en', key, value))
+  const body = card.split('\n').filter(line => !embedded.includes(line)).join('\n')
+  return <>{body && <p>{body}</p>}{labels.map(([key, value]) => <p key={key}>{uiText(key, value)}</p>)}</>
+}
 
 function Conversation({ initialTool, events, support, device }: Props & { device: string }) {
   const [flow] = useState(() => {
@@ -30,11 +43,9 @@ function Conversation({ initialTool, events, support, device }: Props & { device
       const message = state.messages[index]
       const p = message.proposal
       const cardId = p?.card_id
-      const selected = p?.selection_count === undefined ? '' : uiText('Selected elements: {0}', p.selection_count)
       return [
         p && <section key="spec" className="spec-card"><h3>{p.spec.action.tool}</h3>
-          <SpecTable spec={p.spec} conflicts={p.reconcile?.conflicts} /><p>{p.card}</p>
-          {selected && !p.card.endsWith(selected) && <p>{selected}</p>}
+          <SpecTable spec={p.spec} conflicts={p.reconcile?.conflicts} /><CardText proposal={p} />
           {p.errors.map((error, i) => <p role="status" key={i}>{error.message}</p>)}
           {p.reconcile_error && <p role="status">{p.reconcile_error.message ?? p.reconcile_error.error}</p>}
           {index === state.card && cardId && p.reconcile?.ready && <div className="toolbar">

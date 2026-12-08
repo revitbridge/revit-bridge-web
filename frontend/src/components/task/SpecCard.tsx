@@ -19,7 +19,8 @@ export function SpecTable({ spec, conflicts = [], defaults = [] }: {
         {spec.parameters.map(p => (
           <tr key={p.name} className={conflicts.some(c => c.param === p.name) ? 'has-conflict' : undefined}>
             <td className="mono">{p.name}</td>
-            <td className="mono">{showValue(p.value)}{p.unit ? ` ${p.unit}` : ''}</td>
+            <td className="mono">{p.evidence === 'tool:current_selection' && p.display
+              ? p.display : showValue(p.value) + (p.unit ? ` ${p.unit}` : '')}</td>
             <td><span className={`source-pill source-${p.source}`}>{uiText(p.source)}</span></td>
             <td className="evidence">{p.evidence}</td>
           </tr>

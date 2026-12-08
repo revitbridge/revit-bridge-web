@@ -1,6 +1,6 @@
 import { createStore } from 'zustand/vanilla'
 import { BridgeApiError } from '../../api/client'
-import { chatErrorMessage } from '../../api/chat'
+import { httpChatErrorMessage } from '../../api/chat'
 import type { ChatMessage, DesignerAnswers, ExecutionResult, HostEvent, HostRequest, SelectionState, SketchDraft, TaskSpec } from '../../types/api'
 import type { Mention, UsageEvent } from '../../types/hostv2'
 import { getErrorMessage, isAbortError } from '../../utils/errors'
@@ -58,6 +58,14 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
   }))
 
   async function consume(source: AsyncIterable<HostEvent>, decision?: Decision) {
+    function showError(message: string, code?: string | null) {
+      if (decision && (code === 'card_changed' || code === 'selection_changed' || code === 'not_ready')) {
+        store.setState({ card: -1 })
+      }
+      if (decision && code === 'revit_unreachable') message = uiText('Could not reach Revit. Reconnect and retry this card.')
+      updateLast(m => ({ ...m, content: [m.content, message].filter(Boolean).join('\n') }))
+    }
+
     store.setState(s => ({ streaming: true, messages: [...s.messages, { role: 'assistant', content: '', continuesTurn: !!decision }] }))
     try {
       for await (const e of source) {
@@ -91,10 +99,7 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
             updateLast(m => ({ ...m, [e.type === 'context' ? 'attachment' : 'look']: e.data }))
             break
           case 'error':
-            if (decision && (e.code === 'card_changed' || e.code === 'selection_changed' || e.code === 'not_ready')) {
-              store.setState({ card: -1 })
-            }
-            updateLast(m => ({ ...m, content: [m.content, e.detail].filter(Boolean).join('\n') }))
+            showError(e.detail, e.code)
             return false
           case 'done':
             if (decision === 'decline') {
@@ -110,9 +115,8 @@ export function createTaskFlow(events: EventSource, approval: (sid: string, deci
           messages: s.messages.map(m => m.form && !m.answered ? { ...m, answered: 'invalid' } : m) }))
         updateLast(m => ({ ...m, content: uiText('This session ended. Your next message will start a new session.') }))
       } else if (!isAbortError(error)) {
-        if (decision && error instanceof BridgeApiError && error.code === 'not_ready') store.setState({ card: -1 })
-        const message = error instanceof BridgeApiError && error.code ? chatErrorMessage(error.code) : getErrorMessage(error)
-        updateLast(m => ({ ...m, content: [m.content, message].filter(Boolean).join('\n') }))
+        if (error instanceof BridgeApiError && error.body) showError(httpChatErrorMessage(error.body), error.code)
+        else showError(getErrorMessage(error))
       }
       store.setState(s => ({ selectionRevision: s.selectionRevision + 1 }))
       return false

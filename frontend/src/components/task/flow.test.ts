@@ -29,12 +29,33 @@ describe('harness chat streams', () => {
   })
 
   it('shows a localized busy message on HTTP 503 sessions_full', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: 'sessions_full' }, { status: 503 })))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: 'sessions_full', message: 'diagnostic' }, { status: 503 })))
     vi.stubGlobal('navigator', { languages: ['zh'] })
     try {
       const flow = createTaskFlow(chatEvents, approvalEvents)
       await flow.send('Start a session')
       expect(flow.store.getState().messages.at(-1)?.content).toBe('主机繁忙, 请稍后重试.')
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it.each(['unknown_mention', 'device_required', 'chat_busy', 'selection_unavailable', 'selection_busy',
+    'invalid_args', 'too_many_elements', 'new_host_code'])('shows the HTTP host message for %s', async code => {
+    const message = 'Host explanation for ' + code
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: code, message, detail: 'diagnostic' }, { status: 422 })))
+    try {
+      const flow = createTaskFlow(chatEvents, approvalEvents)
+      await flow.send('Inspect')
+      expect(flow.store.getState().messages.at(-1)?.content).toBe(message)
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it.each([undefined, null, 7, '', '  '])('uses the localized HTTP fallback without a host message (%s)', async message => {
+    vi.stubGlobal('navigator', { languages: ['zh'] })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: 'new_host_code', message, detail: 'diagnostic' }, { status: 422 })))
+    try {
+      const flow = createTaskFlow(chatEvents, approvalEvents)
+      await flow.send('Inspect')
+      expect(flow.store.getState().messages.at(-1)?.content).toBe('本轮对话未能完成.')
     } finally { vi.unstubAllGlobals() }
   })
 

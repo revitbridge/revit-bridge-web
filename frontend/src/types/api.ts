@@ -209,6 +209,7 @@ export interface TaskSpec {
 export interface SpecParameter {
   name: string
   value: unknown
+  display?: string | null
   unit?: string | null
   source: string
   evidence: string
@@ -342,7 +343,8 @@ export type HostEvent =
   | { type: 'session'; id: string }
   | { type: 'token'; text: string }
   | { type: 'spec'; spec: TaskSpec; card: string; errors: SpecError[]; reconcile: ReconcileResult | null;
-      card_id?: string; selection_count?: number; reconcile_error?: { error: string; message?: string } }
+      card_id?: string; selection_count?: number; assistant_selection?: { tool: string; count: number };
+      reconcile_error?: { error: string; message?: string } }
   | { type: 'execution'; execution: ExecutionResult }
   | StageEvent | ToolEvent | UsageEvent      // what the host did: its stage, each tool call, each model call's tokens
   | { type: 'error'; detail: string; code?: string }

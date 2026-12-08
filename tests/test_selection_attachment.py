@@ -2,6 +2,7 @@
 import pytest
 from backend import chat_context
 from backend.api import bridge
+from backend.chat_service import WebRevit
 
 from tests.chat_helpers import HEADERS, events, model, sse
 from tests.fake_model import text_turn, tool_turn
@@ -26,8 +27,9 @@ def many(picker, count=21):
     (20, [{"kind": "element", "id": 100, "document_id": "fake-document"}], None),
     (21, [], "membership"),
     (20, [{"kind": "level", "id": 1}], "document"),
+    (21, [], "unreachable"),
 ])
-def test_selection_target_card_checks_the_attached_selection_at_approval(local_env, make_client, picker, model,
+def test_selection_target_card_checks_the_attached_selection_at_approval(local_env, make_client, picker, model, monkeypatch,
                                                                         count, mentions, change):
     observed = many(picker, count)
     local_env.setenv("ALLOW_BROWSER_KEYS", "on")
@@ -37,15 +39,30 @@ def test_selection_target_card_checks_the_attached_selection_at_approval(local_e
         assert events(frames, "context")[0]["counts"]["elements"] == count
         card, = events(frames, "spec")
         assert card["selection_count"] == count and card["reconcile"]["ready"]
+        binding, = [p for p in card["spec"]["parameters"] if p["name"] == "element_ids"]
+        ids = [str(i) for i in range(100, 100 + count)]
+        assert binding["value"] == ",".join(ids) and binding["evidence"] == "tool:current_selection"
+        assert "from the current selection" in binding["display"] and binding["display"] in card["card"]
+        if count == 21:
+            assert binding["display"] == ", ".join(ids[:20]) + " (+1 more; 21 from the current selection)"
         if change == "membership":
             picker["selection"] = [*picker["selection"][:-1], {"id": 999}]
         elif change == "document":
             picker["document_id"] = "other-document"
+        elif change == "unreachable":
+            async def disconnected(self):
+                raise ConnectionError("Fake add-in is offline")
+            with monkeypatch.context() as offline:
+                offline.setattr(WebRevit, "client", disconnected)
+                refused = decide(client, sid, "approve", card["card_id"])
+            assert refused.status_code == 200
+            assert [name for name, _ in sse(refused.text)] == ["error", "done"]
+            assert events(sse(refused.text), "error")[0]["code"] == "revit_unreachable"
         response = decide(client, sid, "approve", card["card_id"])
         assert response.status_code == 200
         frames = sse(response.text)
         writes = [r for r in picker["fake"].requests if "RotateElement" in r["params"].get("code", "")]
-        if change:
+        if change in ("document", "membership"):
             assert [name for name, _ in frames] == ["error", "done"]
             assert events(frames, "error")[0]["code"] == "selection_changed"
             assert not writes

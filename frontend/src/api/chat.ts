@@ -4,7 +4,7 @@ import { MAX_PICKS } from '../types/hostv2'
 import { uiText } from '../utils/strings'
 import { adminHeaders, llmHeaders } from '../store'
 import type {
-  DesignerForm, ExecutionResult, HostEvent, HostRequest, ReconcileResult, SpecError, TaskSpec,
+  ApiErrorBody, DesignerForm, ExecutionResult, HostEvent, HostRequest, ReconcileResult, SpecError, TaskSpec,
 } from '../types/api'
 import type { Role, ToolEvent } from '../types/hostv2'
 
@@ -67,11 +67,15 @@ const errorMessages = new Map([
   ['images_disabled', 'Image input is disabled.'],
   ['no_vision_model', 'No vision model is available.'],
   ['unknown_element', 'The element could not be found.'],
-  ['too_many_elements', 'Attach at most 200 distinct elements per turn.'],
 ])
 
-export function chatErrorMessage(code: unknown): string {
-  return uiText((typeof code === 'string' && errorMessages.get(code)) || 'The turn could not be completed.')
+const streamErrorMessages = new Map(errorMessages).set('too_many_elements', 'Attach at most 200 distinct elements per turn.')
+const turnFailed = 'The turn could not be completed.'
+
+export function httpChatErrorMessage(body: ApiErrorBody): string {
+  const known = errorMessages.get(body.error)
+  if (known) return uiText(known)
+  return typeof body.message === 'string' && body.message.trim() ? body.message : uiText(turnFailed)
 }
 
 /* One SSE block ("event: x\ndata: y" or just "data: y") to an event; null for a blank,
@@ -91,7 +95,7 @@ export function parseSseFrame(frame: string): HostEvent | null {
   try { parsed = JSON.parse(data) } catch { parsed = undefined }
   if (event === 'error') {
     const code = isRecord(parsed) && typeof parsed.code === 'string' ? parsed.code : undefined
-    return { type: 'error', code, detail: chatErrorMessage(code) }
+    return { type: 'error', code, detail: uiText(streamErrorMessages.get(code ?? '') ?? turnFailed) }
   }
   if ((event === 'context' || event === 'look') && isRecord(parsed)) return { type: event, data: parsed }
   if (event === 'spec') {
@@ -106,6 +110,12 @@ export function parseSseFrame(frame: string): HostEvent | null {
     if (typeof parsed.card_id === 'string') spec.card_id = parsed.card_id
     const selected = count(parsed.selection_count)
     if (selected !== null) spec.selection_count = selected
+    const selection = parsed.spec.selection
+    if (isRecord(selection) && isRecord(selection.set_by)) {
+      const { tool } = selection.set_by
+      const size = count(selection.set_by.count)
+      if (typeof tool === 'string' && tool && size !== null) spec.assistant_selection = { tool, count: size }
+    }
     if (isRecord(parsed.reconcile_error) && typeof parsed.reconcile_error.error === 'string') {
       spec.reconcile_error = parsed.reconcile_error as { error: string; message?: string }
     }

@@ -62,10 +62,12 @@ describe('parseSseFrame', () => {
     ['images_disabled', 'Image input is disabled.'],
     ['no_vision_model', 'No vision model is available.'],
     ['unknown_element', 'The element could not be found.'],
+    ['too_many_elements', 'Attach at most 200 distinct elements per turn.'],
+    ['unknown_mention', 'The turn could not be completed.'],
     ['other_code', 'The turn could not be completed.'],
     [undefined, 'The turn could not be completed.'],
   ])('localizes the error code %s without showing internal detail', (code, message) => {
-    const frame = 'event: error\ndata: ' + JSON.stringify({ detail: 'provider diagnostic', code })
+    const frame = 'event: error\ndata: ' + JSON.stringify({ detail: 'provider diagnostic', message: 'stream diagnostic', code })
     try {
       vi.stubGlobal('navigator', { languages: ['en'] })
       expect(parseSseFrame(frame)).toEqual({ type: 'error', code, detail: message })
