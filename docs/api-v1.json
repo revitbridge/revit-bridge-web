@@ -132,7 +132,7 @@
           "chat"
         ],
         "summary": "Approval",
-        "description": "Approve or decline the displayed card. A missing card_id returns HTTP 422.\n\nA stale card_id yields an SSE error with code card_changed and preserves the pending\ncard. If the target selection changed, approval yields selection_changed and clears\nthe card. Neither refusal executes the pack.",
+        "description": "Approve or decline the displayed card. A missing card_id returns HTTP 422.\n\nThe card_changed SSE error includes pending: true for a stale card_id, or false\nwhen a pack default changed and the harness cleared the card. A changed target\nselection clears the card with selection_changed. These refusals precede execution.",
         "operationId": "approval_api_chat__session_id__approval_post",
         "parameters": [
           {

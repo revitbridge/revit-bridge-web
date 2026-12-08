@@ -109,7 +109,7 @@ def error_payload(detail, *codes):
     return payload
 
 
-async def wire(frames, *, selection_omitted=False):
+async def wire(frames, *, selection_omitted=False, card_pending=None):
     failure = {}
     async with aclosing(frames):
         try:
@@ -139,17 +139,19 @@ async def wire(frames, *, selection_omitted=False):
         # A planner failure can end the stream before the harness acknowledges context.
         yield format_sse_event("context", {"selection_omitted": True})
     if failure:
+        if failure.get("code") == "card_changed" and card_pending is not None:
+            failure["pending"] = card_pending()
         yield format_sse_event("error", failure)
     yield SSE_DONE
 
 
-def response(request, sid, frames, message, *, selection_omitted=False):
+def response(request, sid, frames, message, *, selection_omitted=False, card_pending=None):
     model = model_request.get()
     key = model.headers.get(HEADER_KEY, "")
     agent = request.headers.get("user-agent", "")
 
     async def stream():
-        async with aclosing(wire(frames, selection_omitted=selection_omitted)) as events:
+        async with aclosing(wire(frames, selection_omitted=selection_omitted, card_pending=card_pending)) as events:
             logged = log_and_stream(events, module="chat", session_id=sid, client_ip=get_client_ip(request),
                                     user_agent="[redacted]" if has_credential(agent, key) else agent,
                                     user_input=message if not has_credential(message, key) else "[redacted]",
@@ -199,13 +201,14 @@ async def chat(req: ChatRequest, request: Request, service=Depends(scope_lease))
 async def approval(session_id: str, body: Approval, request: Request, service=Depends(scope_lease)):
     """Approve or decline the displayed card. A missing card_id returns HTTP 422.
 
-    A stale card_id yields an SSE error with code card_changed and preserves the pending
-    card. If the target selection changed, approval yields selection_changed and clears
-    the card. Neither refusal executes the pack.
+    The card_changed SSE error includes pending: true for a stale card_id, or false
+    when a pack default changed and the harness cleared the card. A changed target
+    selection clears the card with selection_changed. These refusals precede execution.
     """
     if not service.has_thread(session_id):
         raise ApiError(404, "unknown_session")
     if not service.has_pending_card(session_id):
         raise ApiError(422, "not_ready", "There is no ready card.")
     frames = service.approval_respond(session_id, body.decision, expected=body.card_id)
-    return response(request, session_id, frames, body.decision)
+    return response(request, session_id, frames, body.decision,
+                    card_pending=lambda: service.awaiting_designer(session_id))

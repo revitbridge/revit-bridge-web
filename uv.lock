@@ -790,7 +790,7 @@ requires-dist = [
     { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "revit-bridge", specifier = "==0.14.0" },
-    { name = "revit-harness", specifier = "==0.1.0" },
+    { name = "revit-harness", specifier = "==0.1.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
@@ -799,7 +799,7 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "revit-harness"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -808,9 +808,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "revit-bridge" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/19/e6/7a8ba1dc74a6055739d1d6a25c53bba9c18be8852a9c17172e1ac91036a0/revit_harness-0.1.0.tar.gz", hash = "sha256:733077ddd544a3cc9c3e09ab8fe1719272b7992f577038dcc64c0dac13254d16", size = 209364, upload-time = "2026-12-08T06:13:44.308Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/39/00d7ca5c3d725e075dc3e217cf3d274a5ed2c214ed090a7d445f57d95d84/revit_harness-0.1.1.tar.gz", hash = "sha256:f18be00084f4f0cfe6248182770f14de1d314d2ef397322e444a40f4190027ee", size = 217419, upload-time = "2026-12-08T08:25:03.923Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0f/fa/424bd518066cdbe80c604151aff2fba7e95932bcc85e9286b9443f139dc5/revit_harness-0.1.0-py3-none-any.whl", hash = "sha256:385c5c94ae4fdb8fa43f8428c193870b0e705e44e6689250f1ad7c535cab06ba", size = 130566, upload-time = "2026-12-08T06:13:43.165Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/cb/be03b6dd91fe9773ebffd20b8fd423faeebc804613b442aa4112ff5feaad/revit_harness-0.1.1-py3-none-any.whl", hash = "sha256:7b58e6acf4b596cb9ff45a43203d9d701306cf581be0f68495bdedc2f15e5345", size = 132779, upload-time = "2026-12-08T08:25:02.859Z" },
 ]
 
 [[package]]

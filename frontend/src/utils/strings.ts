@@ -10,6 +10,7 @@ const zh: Record<string, string> = {
   "A turn is already in progress.": "上一轮对话仍在进行.",
   "The selection changed. Select the elements again.": "选择已更改, 请重新选择构件.",
   "This card is out of date. Review the latest card.": "这张任务卡已过期, 请查看最新的任务卡.",
+  "The tool changed before approval. Ask again for a new card.": "工具在确认前已更改. 请重新提问以获取新的任务卡.",
   "The host is busy. Try again shortly.": "主机繁忙, 请稍后重试.",
   "Image input is disabled.": "图像输入已关闭.",
   "No vision model is available.": "没有可用的视觉模型.",

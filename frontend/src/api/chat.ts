@@ -105,7 +105,10 @@ export function parseSseFrame(frame: string): HostEvent | null {
   try { parsed = JSON.parse(data) } catch { parsed = undefined }
   if (event === 'error') {
     const code = isRecord(parsed) && typeof parsed.code === 'string' ? parsed.code : undefined
-    return { type: 'error', code, detail: uiText(streamErrorMessages.get(code ?? '') ?? turnFailed) }
+    const message = code === 'card_changed' && isRecord(parsed) && parsed.pending === false
+      ? 'The tool changed before approval. Ask again for a new card.'
+      : streamErrorMessages.get(code ?? '') ?? turnFailed
+    return { type: 'error', code, detail: uiText(message) }
   }
   if ((event === 'context' || event === 'look') && isRecord(parsed)) return { type: event, data: parsed }
   if (event === 'spec') {

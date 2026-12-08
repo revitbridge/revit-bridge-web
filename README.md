@@ -1,6 +1,6 @@
 # revit-bridge-web
 
-A browser host for Revit. Chat runs an embedded `revit-harness==0.1.0` service. The workbench, model queries, tool packs and evidence use `revit-bridge==0.14.0`. Both dependencies come from PyPI.
+A browser host for Revit. Chat runs an embedded `revit-harness==0.1.1` service. The workbench, model queries, tool packs and evidence use `revit-bridge==0.14.0`. Both dependencies come from PyPI.
 
 ## Chat
 
@@ -249,8 +249,8 @@ Set `MODELS_FILE` to the deployment file, or place it at `DATA_DIR/models.yml`. 
 ## Web API
 
 - `POST /api/chat` takes `message` and optional `session_id`, `answers`, `mentions`, `sketch` and `current_selection`. The response supplies `X-Session-Id`. On a cloud host send the selected device ID and browser key, or its ID and a valid admin token.
-- A `spec` event carries a `card_id`. Cards that target the current Revit selection also carry `selection_count`. Send `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `POST /api/chat/{session_id}/approval`, or use `decline` with the same ID. A missing ID returns HTTP 422 (`invalid_args`). Approval uses the same credentials and rate limit as chat.
-- A stale ID yields an SSE `error` with `code: "card_changed"`. The current card stays pending. If the selection membership or document changed before approval, `selection_changed` clears the card. Both refusals leave Revit untouched. An accepted approval streams the execution receipt and report. Both chat endpoints end the stream with `done`.
+- A `spec` event carries the rendered `card` and its `card_id`. The nested spec stores the task on one line of up to 300 characters and includes `omitted_defaults` and `card_hint`. Cards that target the current Revit selection also carry `selection_count`. Send `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `POST /api/chat/{session_id}/approval`, or use `decline` with the same ID. A missing ID returns HTTP 422 (`invalid_args`). Approval uses the same credentials and rate limit as chat.
+- A stale ID yields an SSE `error` with `code: "card_changed"` and `pending: true`. Review the latest card. If an omitted pack default changed before approval, the harness clears the card and returns `card_changed` with `pending: false`. Ask again for a new card. A change to the selection membership or document clears the card with `selection_changed`. These refusals leave Revit untouched. An accepted approval streams the execution receipt and report. Both chat endpoints end the stream with `done`.
 - When the current selection matches one the assistant set, the card shows `Matches the selection the assistant set with <tool> in this conversation` beside the count. If approval returns `revit_unreachable`, reconnect Revit and retry the same card.
 - Starting a thread when all its service's session slots are active returns HTTP 503 (`sessions_full`). Try again after a turn finishes. With image input disabled, the harness refuses image attachments with `images_disabled`.
 - `/api/v1/bridge` serves the picker, snapshots, sketch resolution, tools, workbench, confirmation, execution and evidence. Settings also manages models, device connections and remote MCP. The skills, logs and usage APIs retain their deployment access controls.

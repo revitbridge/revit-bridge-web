@@ -80,7 +80,7 @@ chat tests use a scripted HTTP model, a fake TCP add-in and paired WebSocket dev
   no model tool may write a pack, and a built-in pack (the wheel's, with no user file of its name) is
   never changed, hidden or replaced (409 `builtin_read_only`).
 - Import harness symbols through `revit_harness.embed`. Use `Service.has_thread` for existence checks. When all thread slots are active, `sessions_full` reaches the browser as HTTP 503. Prefer evicting an idle device scope whose threads have no pending card or open form.
-- Authoring drafts and the workbench remain separate from the chat service. Only a person's approval may execute a chat write. Post `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `/api/chat/{session_id}/approval`, or send `decline` with the same ID. Pass the ID as `expected`. A missing ID returns HTTP 422. Stream `card_changed` for a stale ID and preserve the pending card. The harness clears a selection-target card with `selection_changed` if its membership or document changed before approval. Neither refusal produces an execution receipt.
+- Authoring drafts and the workbench remain separate from the chat service. Only a person's approval may execute a chat write. Post `{"decision":"approve","card_id":"<id from the displayed spec>"}` to `/api/chat/{session_id}/approval`, or send `decline` with the same ID. Pass the ID as `expected`. A missing ID returns HTTP 422. On `card_changed`, read `Service.awaiting_designer(session_id)` after the refusal and include its value as `pending` in the SSE error. A stale ID leaves the current card pending. A changed omitted default clears it. The harness clears a selection-target card with `selection_changed` if its membership or document changed before approval. These refusals precede execution.
 - Show the harness's full `card` text verbatim in the chat approval card. It carries parameter sources, pack defaults and selection details in the session language. The workbench has its own parameter table. Keep both approval buttons usable after `revit_unreachable` so the designer can retry the same card.
 - Use `images_may_leave_host()` for both sketch images and `TurnOptions.images`. With `CAPTURE_CONTEXT=off`, chat keeps stroke coordinates, omits sketch images and offers no `look()`. The harness refuses image input with `images_disabled`.
 - Every tool name from a request or from the model goes through `require_tool_name` (ASCII
@@ -118,7 +118,7 @@ Runtime attribute lookup across the host/package boundary:
   `None` when disconnected. The 0.10 picker looks up
   this exact name to keep cached inventories separate across devices and reconnects.
 
-`pyproject.toml` requires `revit-bridge==0.14.0` and `revit-harness==0.1.0` from
+`pyproject.toml` requires `revit-bridge==0.14.0` and `revit-harness==0.1.1` from
 PyPI. When the host needs a newer release, bump its constraint and
 `uv lock`. No test counts the built-in packs or names the first one: compare a listing with
 `tests/conftest.py` `builtin_pack_names()` (read from the installed wheel), and give a user pack in

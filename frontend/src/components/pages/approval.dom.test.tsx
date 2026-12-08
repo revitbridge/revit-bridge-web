@@ -10,8 +10,8 @@ import TaskPage from './TaskPage'
 let root: Root
 afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); localStorage.clear() })
 
-// Captured from revit-harness 0.1.0 run_pack and bind_card with the built-in packs,
-// a fixture level L1, one sketch point and a selection of IDs 100 through 120.
+// revit-harness 0.1.1 run_pack and bind_card with a multilingual level name,
+// one sketch point and a selection of IDs 100 through 120.
 const card = cards.selectionWithSteps
 const countText = { en: 'Selected elements: 21', zh: '已选构件数量: 21' }
 const matchText = {
@@ -107,14 +107,15 @@ it('shows the reconciliation error without approval buttons', async () => {
 })
 
 it.each([
-  ['Confirm', 'executed', 'Zoomed to selection.'],
-  ['Decline', 'declined', 'Card declined.'],
-  ['Confirm', 'card_changed', 'This card is out of date. Review the latest card.'],
-  ['Decline', 'card_changed', 'This card is out of date. Review the latest card.'],
-  ['Confirm', 'selection_changed', 'The selection changed. Select the elements again.'],
-])('posts the displayed card on %s and renders %s', async (label, outcome, message) => {
+  ['Confirm', 'executed', undefined, 'Zoomed to selection.'],
+  ['Decline', 'declined', undefined, 'Card declined.'],
+  ['Confirm', 'card_changed', true, 'This card is out of date. Review the latest card.'],
+  ['Decline', 'card_changed', true, 'This card is out of date. Review the latest card.'],
+  ['Confirm', 'card_changed', false, 'The tool changed before approval. Ask again for a new card.'],
+  ['Confirm', 'selection_changed', undefined, 'The selection changed. Select the elements again.'],
+] as const)('posts the displayed card on %s and renders %s (pending %s)', async (label, outcome, pending, message) => {
   const { node, calls, button, click } = await showCard(card, () => outcome === 'executed' ? executed
-    : outcome === 'declined' ? '' : frame('error', { code: outcome }))
+    : outcome === 'declined' ? '' : frame('error', { code: outcome, pending }))
   expect(node.textContent).toContain(card.spec.task)
   expect(node.querySelector('.spec-card')?.textContent?.match(/Selected elements: 21/g)).toHaveLength(1)
   expect(node.textContent).not.toContain('Matches the selection the assistant set')
@@ -130,15 +131,22 @@ it.each([
   expect(button('Decline')).toBeUndefined()
 })
 
-it.each(['en', 'zh'] as const)('shows the full %s wall card with its pack defaults and binding labels', async language => {
+it.each(['en', 'zh'] as const)('approves the full %s wall card with escaped values and all pack defaults', async language => {
   const proposal = cards.wall[language]
-  const { node } = await showCard(proposal, () => '', language)
+  const { node, button, click, calls } = await showCard(proposal, () => frame('execution', { success: true, tool: 'create_wall' }), language)
   const section = node.querySelector('.spec-card')!
   const body = section.querySelector('pre')?.textContent
   expect(body).toBe(proposal.card)
-  expect(body).toContain((language === 'en' ? 'Pack defaults' : '工具默认值') + ': type_name="", top_level_name=""')
+  const label = language === 'en' ? 'Pack defaults' : '工具默认值'
+  expect(body?.split('\n').at(-1)).toBe(label + ': top_offset=0, base_offset=0, structural=false, location_line="WallCenterline", type_name="", top_level_name=""')
+  const emoji = '\u{1f469}\\u200d\u{1f527}'
+  expect(body).toContain('"Caf\u00e9\\u00a0北 ' + emoji + '" (from "caf\u00e9\\u2028北\\s{2}' + emoji + '")')
   expect(body).toContain(language === 'en' ? '5250 mm (chosen by the model)' : '5250 mm (模型选择)')
   expect(section.querySelector('table')).toBeNull()
+  const confirm = language === 'en' ? 'Confirm' : '确认'
+  expect(button(confirm)?.disabled).toBe(false)
+  await click(confirm)
+  expect(calls[1]).toEqual([approvalPath, { decision: 'approve', card_id: proposal.card_id }])
 })
 
 it.each(['en', 'zh'] as const)('shows the selection preview, count and match exactly once in %s', async language => {

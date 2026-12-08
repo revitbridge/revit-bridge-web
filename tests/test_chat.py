@@ -110,7 +110,7 @@ def test_host_imports_only_the_harness_embed_api():
 
 def test_backend_uses_only_public_service_methods():
     methods = {"has_thread", "has_pending_card", "thread_start", "turn_start", "approval_respond",
-               "any_awaiting_designer"}
+               "awaiting_designer", "any_awaiting_designer"}
     internals = {"threads", "find_session", "ready_card", "pending_form"}
     for path in Path("backend").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -138,13 +138,52 @@ def test_stale_tab_cannot_decide_the_replacement_card(local_chat, model, revit, 
     stale = decide(local_chat, sid, decision, card_a["card_id"], first)
     frames = sse(stale.text)
     assert stale.status_code == 200 and [name for name, _ in frames] == ["error", "done"]
-    assert events(frames, "error")[0]["code"] == "card_changed"
+    error, = events(frames, "error")
+    assert error["code"] == "card_changed" and error["pending"] is True
     assert len(revit.requests) == before
     accepted = decide(local_chat, sid, "approve", card_b["card_id"], second)
     receipt, = events(sse(accepted.text), "execution")
     assert receipt["success"]
     writes = [r["params"]["code"] for r in revit.requests if "Level.Create(" in r["params"].get("code", "")]
     assert len(writes) == 1 and "Mezzanine" in writes[0]
+
+
+def test_changed_pack_default_retires_card_before_execution(local_chat, model, revit):
+    tool = "label_view_fixture"
+    label = {"name": "label", "type": "string", "source": "designer", "required": False, "default": "Draft"}
+    pack = {"name": tool, "description": "Label the view", "code": 'return "{label}";', "parameters": [label]}
+    assert local_chat.post("/api/v1/bridge/solidify", json=pack).status_code == 200
+    model.turns.append(tool_turn(("run", {"tool": tool, "params": {}, "task": "Label the view"})))
+    sid, frames = start(local_chat, "Label the view")
+    card, = events(frames, "spec")
+    assert card["spec"]["omitted_defaults"] == {"label": "Draft"} and card["spec"]["card_hint"] == ""
+    assert card["card"] == f'Task: Label the view\nTool: {tool} (run_tool)\nParameters: none\nPack defaults: label="Draft"'
+
+    changed = local_chat.put(f"/api/v1/bridge/tools/{tool}", json={"parameters": [{**label, "default": "Final"}]})
+    assert changed.status_code == 200
+    before = len(revit.requests)
+    refused = decide(local_chat, sid, "approve", card["card_id"])
+    assert refused.status_code == 200
+    frames = sse(refused.text)
+    assert [name for name, _ in frames] == ["error", "done"]
+    error, = events(frames, "error")
+    assert error["code"] == "card_changed" and error["pending"] is False
+    again = decide(local_chat, sid, "approve", card["card_id"])
+    assert again.status_code == 422 and again.json()["error"] == "not_ready"
+    assert len(revit.requests) == before
+
+
+def test_spec_event_carries_the_normalized_task(local_chat, model):
+    model.turns.append(tool_turn(("run", {"tool": "create_level", "params": {"name": "Roof", "elevation": 6000},
+                                         "task": "Create\n  level\t" + "A" * 300})))
+    sid, frames = start(local_chat, "Create level Roof at 6000 mm")
+    card, = events(frames, "spec")
+    expected = "Create level " + "A" * 284 + "..."
+    assert card["spec"]["task"] == expected
+    assert card["card"].splitlines()[0] == "Task: " + expected
+    accepted = decide(local_chat, sid, "approve", card["card_id"])
+    receipt, = events(sse(accepted.text), "execution")
+    assert receipt["success"]
 
 
 def test_approval_requires_card_id(local_chat, model, revit):
