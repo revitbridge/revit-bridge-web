@@ -1,36 +1,24 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { chatEvents } from '../../api/chat'
+import cards from './approvalCards.fixture.json'
 import TaskPage from './TaskPage'
 
 let root: Root
 afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); localStorage.clear() })
 
-const ids = Array.from({ length: 21 }, (_, i) => i + 100)
-const setBy = { tool: 'select_in_box', count: 21 }
-const selection = { document_id: 'doc', element_ids: ids }
+// Captured from revit-harness 0.1.0 run_pack and bind_card with the built-in packs,
+// a fixture level L1, one sketch point and a selection of IDs 100 through 120.
+const card = cards.selectionWithSteps
 const countText = { en: 'Selected elements: 21', zh: '已选构件数量: 21' }
 const matchText = {
   en: 'Matches the selection the assistant set with select_in_box in this conversation',
   zh: '与助手在本次对话中使用 select_in_box 设置的选择一致',
 }
 
-// These are the card bodies emitted by revit-harness 0.1.0 for this selection.
-function zoomCard(language: 'en' | 'zh', matched: boolean) {
-  const display = ids.slice(0, 20).join(', ') + (language === 'en'
-    ? ' (+1 more; 21 from the current selection)' : ' (另有 1 个; 当前共选择 21 个)')
-  const spec = { task: 'Zoom to selection', action: { kind: 'run_tool', tool: 'zoom_to_elements' }, language,
-    parameters: [{ name: 'element_ids', value: ids.join(','), display, source: 'tool', evidence: 'tool:current_selection' }],
-    selection: matched ? { ...selection, set_by: setBy } : selection }
-  const lines = ['Task: Zoom to selection', 'Tool: zoom_to_elements (run_tool)', 'Parameters:',
-    '  element_ids = ' + display + ' source: tool (tool:current_selection)', countText[language]]
-  if (matched) lines.push(matchText[language])
-  return { card_id: 'displayed-zoom', selection_count: 21, spec, reconcile: { ready: true }, errors: [], card: lines.join('\n') }
-}
-
-const card = zoomCard('en', false)
 const approvalPath = '/api/chat/thread-1/approval'
 const frame = (name: string, value: unknown) => 'event: ' + name + '\ndata: ' + JSON.stringify(value) + '\n\n'
 const executed = frame('execution', { success: true, tool: 'zoom_to_elements', evidence_id: 'proof-1' }) + 'data: "Zoomed to selection."\n\n'
@@ -82,36 +70,58 @@ it.each([
   expect(button('Decline')).toBeUndefined()
 })
 
-it.each(['en', 'zh'] as const)('shows one localized match, count and parameter row for the %s harness card', async language => {
-  const proposal = zoomCard(language, true)
+it.each(['en', 'zh'] as const)('shows the full %s wall card with its pack defaults and binding labels', async language => {
+  const proposal = cards.wall[language]
   const { node } = await showCard(proposal, () => '', language)
   const section = node.querySelector('.spec-card')!
-  const display = proposal.spec.parameters[0].display
-  expect(section.textContent?.split(countText[language])).toHaveLength(2)
-  expect(section.textContent?.split(setBy.tool)).toHaveLength(2)
-  expect(Array.from(section.querySelectorAll('p')).find(p => p.textContent === countText[language])
-    ?.nextElementSibling?.textContent).toBe(matchText[language])
-  expect(section.querySelector('tbody tr td:nth-child(2)')?.textContent).toBe(display)
-  expect(section.textContent?.split(display)).toHaveLength(2)
-  expect(section.textContent).not.toContain(ids.join(','))
+  const body = section.querySelector('pre')?.textContent
+  expect(body).toBe(proposal.card)
+  expect(body).toContain((language === 'en' ? 'Pack defaults' : '工具默认值') + ': type_name="", top_level_name=""')
+  expect(body).toContain(language === 'en' ? '5250 mm (chosen by the model)' : '5250 mm (模型选择)')
+  expect(section.querySelector('table')).toBeNull()
 })
 
-it('uses structured selection fields when the card wording or UI language changes', async () => {
-  const proposal = { ...zoomCard('en', true), selection_count: 0,
-    card: 'Selection size: 21\nSame selection as the assistant previously chose with select_in_box' }
-  const { node } = await showCard(proposal, () => '', 'zh')
+it.each(['en', 'zh'] as const)('shows the selection preview, count and match exactly once in %s', async language => {
+  const proposal = cards.selection[language]
+  const { node } = await showCard(proposal, () => '', language)
   const section = node.querySelector('.spec-card')!
-  expect(section.textContent).toContain('已选构件数量: 0')
-  expect(section.textContent).toContain(matchText.zh)
-  expect(section.textContent).not.toContain('Selection size')
-  expect(section.textContent).not.toContain('Same selection')
+  expect(section.querySelector('pre')?.textContent).toBe(proposal.card)
+  for (const label of [countText[language], matchText[language], proposal.spec.parameters[0].display]) {
+    expect(section.textContent?.split(label)).toHaveLength(2)
+  }
 })
 
-it('omits the count when only the assistant selection has a count', async () => {
-  const { node } = await showCard({ ...zoomCard('en', true), selection_count: undefined }, () => '')
+it('keeps the session language when the approval buttons use another language', async () => {
+  const { node } = await showCard(cards.selection.en, () => '', 'zh')
   const section = node.querySelector('.spec-card')!
-  expect(section.textContent).toContain(matchText.en)
-  expect(section.textContent).not.toContain('Selected elements:')
+  expect(section.textContent).toBe(cards.selection.en.card + '确认拒绝')
+})
+
+it('shows the interpretation and the ordered steps once, inside the harness text', async () => {
+  const { node } = await showCard(card, () => '')
+  const section = node.querySelector('.spec-card')!
+  expect(section.querySelector('pre')?.textContent).toBe(card.card)
+  expect(section.textContent?.split(card.spec.interpretations[0].text)).toHaveLength(2)
+  for (const step of card.spec.steps) expect(section.textContent?.split(step)).toHaveLength(2)
+})
+
+it('allows the full 20-ID preview and count to wrap on narrow screens', async () => {
+  const { node } = await showCard(cards.selection.en, () => '')
+  const style = document.createElement('style')
+  style.textContent = readFileSync('src/styles/chat.css', 'utf8')
+  document.head.append(style)
+  document.body.append(node)
+  try {
+    const pre = node.querySelector('.spec-card pre')!
+    expect(pre.textContent).toBe(cards.selection.en.card)
+    const css = getComputedStyle(pre)
+    expect(css.whiteSpace).toBe('pre-wrap')
+    expect(css.overflowWrap).toBe('anywhere')
+    expect(css.overflow).toBe('visible')
+  } finally {
+    style.remove()
+    node.remove()
+  }
 })
 
 it.each([

@@ -158,13 +158,19 @@ def test_resolve_refuses_what_it_cannot_read(plan_view, client):
         assert reply.status_code == 422 and reply.json()["error"] == "invalid_args", bad
 
 
-def test_resolve_logs_the_addin_view_error_and_returns_a_host_message(plan_view, client, caplog):
+@pytest.mark.parametrize("language,message", [
+    (None, "The captured view could not be read. Capture the view again."),
+    ("en", "The captured view could not be read. Capture the view again."),
+    ("zh", "无法读取已捕获的视图. 请重新捕获视图."),
+], ids=["default", "en", "zh"])
+def test_resolve_logs_the_addin_view_error_and_returns_a_host_message(plan_view, client, caplog, language, message):
     shot = capture(client)
     diagnostic = "Fixture add-in could not open view 32 in fake-document"
     plan_view.update(gone=diagnostic)
-    reply = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": [STROKE]})
+    reply = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": [STROKE]},
+                        headers={"Accept-Language": language} if language else {})
     assert reply.status_code == 409
-    assert reply.json() == {"error": "view_changed", "message": "The captured view could not be read. Capture the view again."}
+    assert reply.json() == {"error": "view_changed", "message": message}
     assert any(r.name == "backend.bridge" and r.levelno == logging.WARNING
                and diagnostic in r.getMessage() for r in caplog.records)
 

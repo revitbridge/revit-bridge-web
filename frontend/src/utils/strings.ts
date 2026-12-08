@@ -10,8 +10,6 @@ const zh: Record<string, string> = {
   "The selection changed. Select the elements again.": "选择已更改, 请重新选择构件.",
   "This card is out of date. Review the latest card.": "这张任务卡已过期, 请查看最新的任务卡.",
   "The host is busy. Try again shortly.": "主机繁忙, 请稍后重试.",
-  "Selected elements: {0}": "已选构件数量: {0}",
-  "Matches the selection the assistant set with {0} in this conversation": "与助手在本次对话中使用 {0} 设置的选择一致",
   "Image input is disabled.": "图像输入已关闭.",
   "No vision model is available.": "没有可用的视觉模型.",
   "The element could not be found.": "找不到该构件.",

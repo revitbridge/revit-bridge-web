@@ -84,6 +84,7 @@ def device_store_responses(*statuses: int) -> dict:
 
 
 _MESSAGES = {
+    "view_changed": ("The captured view could not be read. Capture the view again.", "无法读取已捕获的视图. 请重新捕获视图."),
     "sessions_full": ("The host is busy. Try again shortly.", "主机繁忙, 请稍后重试."),
     "selection_changed": ("The Revit selection changed. Check it and send again.", "Revit 中的选择已变化，请核对后重新发送。"),
     "selection_too_large": ("Narrow the selection or remove it from this message.", "请缩小选择范围或从消息中移除当前选择。"),

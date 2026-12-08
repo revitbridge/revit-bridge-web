@@ -63,6 +63,7 @@
 .inline-form,.selection-watch { padding: var(--s4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); }
 .spec-table { overflow-wrap: anywhere; }
 .spec-table .evidence { color: var(--faint); }
+.spec-card > pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
 .spec-card > p[role=status]:not(.badge) { background: var(--bg2); padding: var(--s2) var(--s3); color: var(--mid); font-size: var(--sm); border-radius: var(--radius-sm); }
 .validation-checks { list-style: none; }
 .inline-form,.selection-watch { display: grid; gap: var(--s2); }

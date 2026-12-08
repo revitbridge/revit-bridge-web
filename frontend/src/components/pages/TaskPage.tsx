@@ -7,7 +7,6 @@ import { TokenPanel } from '../hostv2/trace'
 import ChatPanel from '../task/ChatPanel'
 import { ExecutionView } from '../task/ExecutionPanel'
 import { createTaskFlow, usageOf, type EventSource } from '../task/flow'
-import { SpecTable } from '../task/SpecCard'
 import type { SelectionSupport } from '../task/useSelectionState'
 
 let shared: { device: string; flow: ReturnType<typeof createTaskFlow> } | undefined
@@ -31,13 +30,8 @@ function Conversation({ initialTool, events, support, device }: Props & { device
       const p = message.proposal
       const cardId = p?.card_id
       return [
-        p && <section key="spec" className="spec-card"><h3>{p.spec.task}</h3>
-          <p><code>{p.spec.action.tool ?? p.spec.action.kind}</code></p>
-          <SpecTable spec={p.spec} conflicts={p.reconcile?.conflicts} />
-          {p.spec.interpretations?.map((item, i) => <p key={i}>{item.confirmed ? '[x]' : '[ ]'} {item.text}</p>)}
-          {!!p.spec.steps?.length && <ol>{p.spec.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>}
-          {p.selection_count !== undefined && <p>{uiText('Selected elements: {0}', p.selection_count)}</p>}
-          {p.assistant_selection && <p>{uiText('Matches the selection the assistant set with {0} in this conversation', p.assistant_selection.tool)}</p>}
+        p && <section key="spec" className="spec-card">
+          <pre>{p.card}</pre>
           {p.errors.map((error, i) => <p role="status" key={i}>{error.message}</p>)}
           {p.reconcile_error && <p role="status">{p.reconcile_error.message ?? p.reconcile_error.error}</p>}
           {index === state.card && cardId && p.reconcile?.ready && <div className="toolbar">
