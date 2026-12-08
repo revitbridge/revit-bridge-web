@@ -175,6 +175,33 @@ def test_dry_run_is_the_package_s_dry_run_code_with_no_token(addin, client, tmp_
     assert keys <= set(reply)
 
 
+@pytest.mark.parametrize("language,remedy", [
+    ("en", 'A tool pack cannot switch views. Ask in chat: "switch to view <name>".'),
+    ("zh", '工具包无法切换视图. 请在聊天中输入"切换到视图 <名称>".'),
+], ids=["english", "chinese"])
+def test_active_view_error_and_localized_hint_on_dry_run_and_run(addin, client, language, remedy):
+    """Mutations: match only a bare error, replace the diagnostic, omit a run path, or lose Chinese."""
+    error = "System.InvalidOperationException: Cannot change the active view of a modifiable document (with a transaction currently open)."
+    base = workbench_handler(dry_run={**DRY_RUN, "success": False, "error": error})
+
+    def handler(request):
+        if request["method"] == "send_code_to_revit" and "Level.Create(" in request["params"]["code"]:
+            return FakeRevit.code_result(request["id"], None, success=False, error=error)
+        return base(request)
+
+    addin.handler = handler
+    headers = {"Accept-Language": language}
+    trial = client.post(f"{B}/dry-run", headers=headers, json={"code": CODE})
+    params = {"name": "Roof", "elevation": 6000}
+    token = confirm(client, spec_for("create_level", **params))
+    run = client.post(f"{B}/tools/create_level/run", headers=headers, json={"params": params, "token": token})
+    for reply in (trial, run):
+        assert reply.status_code == 200
+        result = reply.json()
+        assert result["success"] is False and result["error"] == error
+        assert remedy in result["hint"]
+
+
 def test_the_dry_run_takes_no_files_from_the_browser(addin, client, tmp_path):
     """The package's include reads .cs files on the machine running it: not offered here.
     A body with any field the route does not take is refused before anything else."""

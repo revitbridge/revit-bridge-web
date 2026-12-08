@@ -160,7 +160,7 @@ function Editor({ brief: initialBrief, connected, modelAvailable = true, onConne
         if (signal?.aborted) return
         setTrial(result); setDiagnostics(result.diagnostics)
         if (result.success && result.rolled_back === true) setStage('tried')
-        else setProblems([...new Set([result.error, ...serverReasons(raw),
+        else setProblems([...new Set([result.error, ...serverReasons(raw).filter(reason => reason !== result.hint),
           result.rolled_back !== true ? uiText('Rollback is not confirmed.') : uiText('Dry run failed.')].filter((s): s is string => !!s))])
       } else if (pack) {
         const existing = (await bridgeApi.listTools()).find(t => t.name.toLowerCase() === name.toLowerCase())

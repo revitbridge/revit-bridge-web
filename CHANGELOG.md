@@ -6,6 +6,17 @@ All notable changes to `revit-bridge-web` are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-09
+
+### Added
+
+- Chat can activate a named Revit view on the local machine or a paired device. The designer confirms the view name and sees the active view in the execution report. The assistant reads the names of the views that can be opened first and says which views share a name instead of proposing a switch that Revit would refuse. Requires `revit-harness==0.1.3`.
+
+### Fixed
+
+- Workbench drafting can refuse operations Revit forbids inside a pack's transaction, including view activation and opening, closing or saving a document. For a view switch, the refusal directs the designer to chat.
+- Dry-run and run results keep the add-in's active-view error and explain how to switch views in chat in English or Chinese.
+
 ## [0.4.0] - 2026-12-08
 
 ### Breaking
@@ -1066,7 +1077,8 @@ First standalone release of the demo host, split out of the former
   and every `openai` / `google-genai` / `cohere` / `chromadb` dependency.
 - `/api/settings` and `/api/config`: model settings are per-request headers now.
 
-[Unreleased]: https://github.com/revitbridge/revit-bridge-web/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/revitbridge/revit-bridge-web/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/revitbridge/revit-bridge-web/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/revitbridge/revit-bridge-web/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/revitbridge/revit-bridge-web/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/revitbridge/revit-bridge-web/releases/tag/v0.2.0

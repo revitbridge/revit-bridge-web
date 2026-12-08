@@ -1,10 +1,12 @@
 # revit-bridge-web
 
-A browser host for Revit. Chat runs an embedded `revit-harness==0.1.1` service. The workbench, model queries, tool packs and evidence use `revit-bridge==0.14.0`. Both dependencies come from PyPI.
+A browser host for Revit. Chat runs an embedded `revit-harness==0.1.3` service. The workbench, model queries, tool packs and evidence use `revit-bridge==0.14.0`. Both dependencies come from PyPI.
 
 ## Chat
 
 Describe a task, attach model items with `@`, include the current selection, or draw on a captured view. The host converts strokes to millimetres. The harness reads the context and streams its answer, tool activity, questions and proposed tool cards. Confirm a ready card to execute it and see the receipt and report in the conversation. Decline discards it. Token usage is available in the transcript and on the Token page.
+
+To activate an existing view, ask in chat, for example `switch to the L1 plumbing plan`, and confirm the card showing the view name. The assistant reads the names of the views that can be opened (a read-only dry run that leaves a `dry_run` evidence line) and asks when several fit. A name shared by several views, such as a floor plan and a ceiling plan both named `Level 1`, cannot be opened by name: the assistant says which views share it; switch in Revit or rename one. When the add-in cannot list views, the card still appears for the name you gave and Revit checks it on approval.
 
 Each paired device has its own service and threads. A local host uses the local add-in. Services and threads are in memory. Starting a new conversation creates a thread, and inactive conversations can expire.
 

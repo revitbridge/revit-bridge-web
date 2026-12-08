@@ -75,6 +75,16 @@ const draftReply = { pack: draftPack, reference: 'create_level', repair_rounds: 
 const stepStates = () => [...box.querySelectorAll('.steps-indicator li')].map(el => el.getAttribute('data-state'))
 const field = (path: string, tag = 'input') => `[data-field="${path}"] ${tag}`
 
+it('shows the draft refusal and its chat remedy', async () => {
+  // Mutation: discard the server message or open a runnable draft on a refusal.
+  const message = '工具包无法切换视图. 请在聊天中输入"切换到视图 Level 2".'
+  vi.spyOn(http, 'post').mockRejectedValueOnce(new BridgeApiError(422, JSON.stringify({ error: 'draft_refused', message })))
+  await act(async () => root.render(<AuthoringPage brief="切换到视图 Level 2" connected />))
+  await press('Generate draft')
+  expect(box.querySelector('[role=alert]')?.textContent).toContain(message)
+  expect(button('Compile check').disabled).toBe(true)
+})
+
 it('lists every server problem and attaches validator and dotted paths to the corresponding input', async () => {
   const problems = ['name: choose a name', 'description: must be a string', 'parameters[0] (view_name): unknown type text',
     'parameters[0].source: missing', 'code_template: undeclared placeholder', 'unknown banner']

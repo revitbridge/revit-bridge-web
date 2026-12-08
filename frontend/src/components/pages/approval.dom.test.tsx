@@ -49,6 +49,27 @@ async function showCard(proposal: Record<string, unknown>, approvalFrames: () =>
 const unsafeNotice = 'This card contains unexpected line breaks and cannot be approved. Ask again.'
 const zhUnsafeNotice = '这张任务卡包含意外的换行符, 无法确认. 请重新提问.'
 
+it.each([
+  ['en', 'Confirm', 'Activated view: Level 2', 'Active view: Level 2'],
+  ['zh', '确认', '已切换到视图: Level 2', '活动视图: Level 2'],
+])('approves a native view card and renders the receipt and report in %s', async (language, confirm, banner, reportLine) => {
+  // Mutations: require a pack or element IDs, post the view name as the ID, or drop the report token.
+  const proposal = { card_id: 'view-card-2', card: 'Activate view: Level 2', errors: [], reconcile: { ready: true },
+    spec: { task: 'Activate view', parameters: [], action: { kind: 'open_view', name: 'Level 2' } } }
+  const receipt = { success: true, tool: 'open_view', view_name: 'Level 2', view_type: 'FloorPlan', view_id: 72,
+    error: null, evidence_id: 'proof-view', warnings: [] }
+  const summary = language === 'en' ? 'executed; no check was defined' : '已执行\uff1b未定义检查'
+  const report = 'open_view: ' + summary + '\n' + reportLine
+  const { node, button, calls, click } = await showCard(proposal, () => frame('execution', receipt) + 'data: ' + JSON.stringify(report) + '\n\n', language)
+  expect(node.querySelector('.spec-card pre')?.textContent).toBe(proposal.card)
+  await click(confirm)
+  expect(calls.slice(1)).toEqual([[approvalPath, { decision: 'approve', card_id: proposal.card_id }]])
+  expect(node.querySelector('.execution-banner.ok')?.textContent).toBe(banner)
+  expect(node.querySelector('.execution-view')?.textContent).toContain('proof-view')
+  expect(Array.from(node.querySelectorAll('.chat-bubble.assistant .markdown-body')).at(-1)?.textContent).toContain(reportLine)
+  expect(button(confirm)).toBeUndefined()
+})
+
 function cardWithTask(task: string) {
   return { ...card, spec: { ...card.spec, task }, card: card.card.replace(card.spec.task, () => task) }
 }

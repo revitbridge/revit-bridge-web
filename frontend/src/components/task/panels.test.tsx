@@ -28,6 +28,15 @@ it('renders parameters, units, sources and evidence from the harness card', () =
 })
 
 describe('ExecutionView', () => {
+  it('keeps the add-in error and shows the workbench remedy on a failed run', () => {
+    // Mutation: show hints only for gate refusals, or replace the native error with the hint.
+    const error = 'Cannot change the active view of a modifiable document (with a transaction currently open).'
+    const hint = 'A tool pack cannot switch views. Ask in chat.'
+    const html = renderToStaticMarkup(<ExecutionView execution={{ success: false, error, hint }} />)
+    expect(html).toContain(error)
+    expect(html).toContain(hint)
+  })
+
   it('a success lists the validator checks and the evidence id', () => {
     const result: ExecutionResult = {
       success: true, error: null, tool: 'create_structural_column', result: { ElementId: 42 },

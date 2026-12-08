@@ -28,6 +28,20 @@ def test_invalid_model_settings_keep_the_server_reason(client, model):
     assert not model.requests
 
 
+def test_forbidden_transaction_draft_returns_chat_remedy_without_repair(client, model, addin):
+    """Mutations: drop the transaction rule or treat the refusal as a pack to repair/compile."""
+    message = 'A pack cannot switch views. Ask in chat: "switch to view Level 2".'
+    model.turns.append(json_turn({"refusal": message}))
+    reply = client.post(f"{B}/tools/draft", headers=ADMIN, json={"description": "Switch to view Level 2"})
+    assert reply.status_code == 422 and reply.json() == {"error": "draft_refused", "message": message}
+    request, = model.requests
+    guidance = request["messages"][0]["content"]
+    for rule in ("open transaction", "change the active view", "open, close or save documents",
+                 "any other operation Revit forbids", '{"refusal":', "switch to view <name>"):
+        assert rule in guidance
+    assert [r["method"] for r in addin.requests] == ["get_bridge_capabilities"]
+
+
 def test_draft_check_edit_trial_and_save(client, model, addin, monkeypatch):
     store = ToolStore()
     model.turns.extend([json_turn({**PACK, "code_template": ""}), json_turn(PACK)])

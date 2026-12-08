@@ -50,7 +50,8 @@ async def bind_request(request: Request, x_run_label: str | None = Header(None))
     await bridge.set_device_context(request)
     if get_settings().cloud and not bridge.request_device():
         raise ApiError(403, "device_required", "Select a paired device for chat.")
-    headers = {h: request.headers[h] for h in (HEADER_BASE_URL, HEADER_KEY, HEADER_MODEL) if h in request.headers}
+    headers = {h: request.headers[h] for h in (HEADER_BASE_URL, HEADER_KEY, HEADER_MODEL, "accept-language")
+               if h in request.headers}
     key = headers.get(HEADER_KEY, "")
     if any(has_credential(headers.get(name, ""), key) for name in (HEADER_MODEL, HEADER_BASE_URL)):
         raise ApiError(400, "invalid_args", "Model names and endpoints must not contain the API key.")
@@ -177,6 +178,7 @@ async def chat(req: ChatRequest, request: Request, service=Depends(scope_lease))
     """Start or continue a thread on the selected device.
 
     The spec event includes card_id and, for selection-target cards, selection_count.
+    For a view activation, spec.action contains kind "open_view" and the view name.
     With capture disabled, the host omits sketch images and the harness disables image
     attachments (images_disabled) and the look tool.
     """

@@ -325,14 +325,25 @@ async def snapshot_now(client, categories: list[str] | None = None) -> ProjectSn
         raise ApiError(500, "snapshot_failed", f"{type(exc).__name__}: {exc}") from None
 
 
-def execution_payload(result: ExecutionResult) -> dict:
+def with_view_switch_hint(payload: dict, accept_language: str) -> dict:
+    error = payload.get("error")
+    if isinstance(error, str) and "Cannot change the active view" in error:
+        hint = ('工具包无法切换视图. 请在聊天中输入"切换到视图 <名称>".' if prefers_chinese(accept_language)
+                else 'A tool pack cannot switch views. Ask in chat: "switch to view <name>".')
+        if "rolled_back" in payload and payload["rolled_back"] is not True and payload.get("hint"):
+            hint = payload["hint"] + " " + hint
+        return {**payload, "hint": hint}
+    return payload
+
+
+def execution_payload(result: ExecutionResult, accept_language: str = "") -> dict:
     """The MCP reply shape: a refusal payload as is, otherwise the ExecutionResult fields."""
     if result.refusal is not None:
         return result.refusal
     payload = result.model_dump(mode="json", exclude={"refusal"})
     if payload["hint"] is None:
         del payload["hint"]
-    return payload
+    return with_view_switch_hint(payload, accept_language)
 
 
 def _require_token(token: str) -> str:
@@ -831,7 +842,8 @@ class DraftToolResponse(BaseModel):
              responses=admin_responses(403, 404, 422, 502, 503))
 async def draft_tool(req: DraftToolRequest, request: Request):
     """Draft with a selected or built-in reference. Validate and sample-compile when connected.
-    Up to two model repairs. Remaining problems and diagnostics accompany the editable pack."""
+    Up to two model repairs. Remaining problems and diagnostics accompany the editable pack.
+    A model refusal returns 422 ``draft_refused`` with its message for the designer."""
     from backend.authoring import generate
     description = req.description.strip()
     if not description:
@@ -1048,11 +1060,11 @@ async def tool_missing_params(name: str, req: MissingParamsRequest, request: Req
 
 
 @router.post("/tools/{name}/run", responses=responses(400, 403, 404, 422, 503))
-async def run_tool(name: str, req: RunToolRequest):
+async def run_tool(name: str, req: RunToolRequest, request: Request):
     """``run_pack``: the confirmed pack under its token - health, render, sandbox, preconditions,
     validator, evidence, all in the package. An unknown pack is 404 and a missing token
     400 ``confirmation_required`` before execution."""
-    return await execute_pack(name, req, ToolStore())
+    return await execute_pack(name, req, ToolStore(), request.headers.get("accept-language", ""))
 
 
 async def run_pack_on_device(*, client, name, **kwargs):
@@ -1076,7 +1088,7 @@ async def run_pack_on_device(*, client, name, **kwargs):
         device.last_read = 0.0
 
 
-async def execute_pack(name, req, store):
+async def execute_pack(name, req, store, accept_language=""):
     require_tool_name(name)
     if not req.token.strip() and store.load(name) is None:
         raise unknown_tool(name)
@@ -1085,7 +1097,7 @@ async def execute_pack(name, req, store):
         raise unknown_tool(name)
     result = await run_pack_on_device(store=store, gate=get_gate(), ledger=get_ledger(), client=await get_revit_client(),
                                       name=name, params=req.params, token=token, host=HOST, scope=current_scope())
-    return execution_payload(result)
+    return execution_payload(result, accept_language)
 
 
 @router.post("/spec/reconcile", responses=responses(403, 422, 500, 503))
@@ -1269,12 +1281,13 @@ class DraftLedger:
 
 
 @router.post("/dry-run", dependencies=[Depends(workbench_rate_limit)], responses=responses(403, 422, 429, 503))
-async def dry_run_code(req: DryRunRequest):
+async def dry_run_code(req: DryRunRequest, request: Request):
     """``dry_run.dry_run_code``: run the snippet in the open model inside a transaction group
     the add-in always rolls back - nothing is kept, the undo stack is untouched, so no
     confirmation and no token (the package's rule: the gate takes no part in a dry run).
-    The package's reply as it is (``{success, rolled_back, result, error, diagnostics,
-    changes, failures, fingerprint, evidence_id, hint, warnings}``); each request that
+    The reply includes ``{success, rolled_back, result, error, diagnostics,
+    changes, failures, fingerprint, evidence_id, hint, warnings}``. An active-view transaction
+    error includes a hint to switch views in chat. Each request that
     reaches the add-in leaves a ``dry_run`` line in the evidence ledger of this device's
     scope. Draft diagnostics may include the original ``template_column``.
     ``pack`` + ``values`` instead of ``code``: the draft's template filled by the
@@ -1290,7 +1303,8 @@ async def dry_run_code(req: DryRunRequest):
     ledger = DraftLedger() if req.pack is not None else get_ledger()
     result = await package_dry_run.dry_run_code(client, code, parameters, ledger=ledger,
                                                 host=HOST, scope=current_scope())
-    return locate_diagnostics(result, req.pack, req.values, code)
+    return with_view_switch_hint(locate_diagnostics(result, req.pack, req.values, code),
+                                 request.headers.get("accept-language", ""))
 
 
 @router.post("/choices", responses=responses(403, 422, 503, 504))
@@ -1319,13 +1333,13 @@ async def choices_of(req: ChoicesRequest):
 # -- execution -----------------------------------------------------------------
 
 @router.post("/execute", responses=responses(400, 403, 422, 503))
-async def execute_code(req: ExecuteRequest):
+async def execute_code(req: ExecuteRequest, request: Request):
     """``run_code``: the confirmed C# under its token; the sandbox review and the ledger are the package's."""
     token = _require_token(req.token)
     client = await get_revit_client()
     result = await run_code(gate=get_gate(), ledger=get_ledger(), client=client, code=req.code,
                             parameters=req.parameters, token=token, host=HOST, scope=current_scope())
-    return execution_payload(result)
+    return execution_payload(result, request.headers.get("accept-language", ""))
 
 
 @router.post("/solidify", dependencies=[Depends(require_admin)],

@@ -7,6 +7,7 @@ from contextlib import ExitStack, closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 import json
 
 import pytest
@@ -14,7 +15,7 @@ import httpx
 from revit_harness.embed import ApiError as HarnessError, Service
 
 from backend.api import bridge, chat as chat_api
-from backend.chat_service import Scopes, WebModels, model_request
+from backend.chat_service import Scopes, WebModels, WebRevit, model_request
 from tests.chat_helpers import HEADERS, events, model, relay_device, sse, tokens
 from tests.fake_model import text_turn, tool_turn
 from tests.fake_revit import FakeRevit, SNAPSHOT_RESULT, model_handler
@@ -92,6 +93,116 @@ def start(client, text, headers=HEADERS, **body):
 
 def decide(client, sid, decision, card_id, headers=HEADERS):
     return client.post(f"/api/chat/{sid}/approval", headers=headers, json={"decision": decision, "card_id": card_id})
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["local-tcp", "device-relay"])
+def test_open_view_approval_activates_once_and_reports(env, make_client, revit, model, cloud):
+    """Mutations: omit the tool, run before approval, use a pack, lose the device/name, or drop the report."""
+    from tests.test_selection_capture import native
+
+    name = "Level 2 - East"
+    activations = []
+
+    def activate(params):
+        activations.append(params)
+        return {"view_id": 72, "view_name": params["name"], "view_type": "FloorPlan"}
+
+    native(revit, {"activate_view_in_revit": activate})
+    if not cloud:
+        env.setenv("DEPLOY_MODE", "local")
+        env.delenv("ADMIN_PASSWORD")
+        env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with ExitStack() as stack:
+        client = stack.enter_context(make_client(**({} if cloud else LOCAL)))
+        device = stack.enter_context(relay_device(client, revit.handler)) if cloud else {}
+        headers = {**HEADERS, **device}
+        port = stack.enter_context(patch.object(WebRevit, "open_view", autospec=True, side_effect=WebRevit.open_view))
+        model.turns.append(tool_turn(("open_view", {"name": name})))
+        sid, frames = start(client, "Switch to view " + name, headers)
+        assert "open_view" in [t["function"]["name"] for t in model.requests[0]["tools"]]
+        card, = events(frames, "spec")
+        assert card["spec"]["action"] == {"kind": "open_view", "name": name}
+        assert card["card"] == "Activate view: " + name and card["reconcile"]["ready"]
+        port.assert_not_awaited()
+        assert activations == []
+
+        reply = decide(client, sid, "approve", card["card_id"], headers)
+        frames = sse(reply.text)
+        receipt, = events(frames, "execution")
+        assert receipt["success"] and receipt["view_id"] == 72 and receipt["view_name"] == name
+        report = tokens(frames)
+        assert "Active view: " + name in report and "Element IDs" not in report
+        assert decide(client, sid, "approve", card["card_id"], headers).status_code == 422
+        port.assert_awaited_once()
+        assert port.await_args.args[1:] == (name,) and activations == [{"name": name}]
+        if cloud:
+            assert not any(r["method"] == "activate_view_in_revit" for r in revit.requests)
+        record = bridge.get_ledger().get(receipt["evidence_id"])
+        assert (record["action"], record["host"], record["scope"]) == ("open_view", "web", device.get("X-Device-Id", "local"))
+        assert any(row["assistant_output"] == report for row in get_log_store().query()["items"])
+        assert len(get_log_store().calls_of_session(sid)) == 1
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["local-tcp", "device-relay"])
+def test_view_names_are_read_on_the_right_device_before_the_card(env, make_client, revit, model, cloud):
+    """Mutations: drop WebRevit.list_views, read on the local add-in in cloud mode, or let a shared name reach a card."""
+    from tests.test_selection_capture import native
+
+    reads = []
+    views = [{"Id": 32, "Name": "L1", "Type": "FloorPlan", "Level": "L1"},
+             {"Id": 36, "Name": "L1", "Type": "CeilingPlan", "Level": "L1"},
+             {"Id": 40, "Name": "L1 - Plumbing", "Type": "FloorPlan", "Level": "L1"}]
+
+    def dry_run(params):
+        reads.append(params)
+        return {"success": True, "rolled_back": True, "fingerprint": "fp",
+                "result": json.dumps({"Views": views, "Total": 3, "Truncated": False, "ActiveViewId": 36})}
+
+    native(revit, {"dry_run_code_in_revit": dry_run, "activate_view_in_revit": lambda params: pytest.fail("activated")})
+    if not cloud:
+        env.setenv("DEPLOY_MODE", "local")
+        env.delenv("ADMIN_PASSWORD")
+        env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with ExitStack() as stack:
+        client = stack.enter_context(make_client(**({} if cloud else LOCAL)))
+        device = stack.enter_context(relay_device(client, revit.handler)) if cloud else {}
+        headers = {**HEADERS, **device}
+        model.turns.append(tool_turn(("query", {"kind": "views", "args": {"type": "FloorPlan"}})))
+        model.turns.append(tool_turn(("open_view", {"name": "L1"})))
+        model.turns.append(tool_turn(("open_view", {"name": "L1 - Plumbing"})))
+        sid, frames = start(client, "Switch to a plan view", headers)
+        card, = events(frames, "spec")
+        assert card["spec"]["action"] == {"kind": "open_view", "name": "L1 - Plumbing"}
+        assert len(reads) == 1 and reads[0]["parameters"] == [] and "list views (read only)" in reads[0]["code"]
+        shared = model.requests[2]["messages"][-1]["content"]
+        assert "CeilingPlan" in shared and "Matching views" in shared
+        if cloud:
+            assert not any(r["method"] == "dry_run_code_in_revit" for r in revit.requests)
+        scope = device.get("X-Device-Id", "local")
+        assert [(r["action"], r["host"], r["scope"]) for r in bridge.get_ledger().recent(5, scope=scope)] == [("dry_run", "web", scope)]
+
+
+def test_unreachable_open_view_keeps_the_same_card(local_chat, model, revit, monkeypatch):
+    """Mutation: spend the pending view card when the pre-execution connection fails."""
+    from tests.test_selection_capture import native
+
+    name = "Entry Plan"
+    native(revit, {"activate_view_in_revit": lambda p: {"view_id": 19, "view_name": p["name"], "view_type": "FloorPlan"}})
+    model.turns.append(tool_turn(("open_view", {"name": name})))
+    sid, frames = start(local_chat, "Switch to view " + name)
+    card_id = events(frames, "spec")[0]["card_id"]
+
+    async def disconnected(device):
+        raise bridge.ApiError(503, "revit_unreachable")
+
+    with monkeypatch.context() as offline:
+        offline.setattr(bridge, "client_for_device", disconnected)
+        frames = sse(decide(local_chat, sid, "approve", card_id).text)
+    assert events(frames, "error")[0]["code"] == "revit_unreachable" and not events(frames, "execution")
+    assert not any(r["method"] == "activate_view_in_revit" for r in revit.requests)
+    receipt, = events(sse(decide(local_chat, sid, "approve", card_id).text), "execution")
+    assert receipt["success"] and receipt["view_name"] == name
+    assert [r["params"] for r in revit.requests if r["method"] == "activate_view_in_revit"] == [{"name": name}]
 
 
 def test_host_imports_only_the_harness_embed_api():

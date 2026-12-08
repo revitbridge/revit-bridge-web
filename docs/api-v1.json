@@ -3,7 +3,7 @@
   "info": {
     "title": "revit-bridge-web",
     "description": "Demo host for revit-bridge: a thin HTTP surface over the package, a WebSocket relay for remote add-ins and a bring-your-own-model chat.",
-    "version": "0.4.0"
+    "version": "0.4.1"
   },
   "paths": {
     "/api/chat": {
@@ -12,7 +12,7 @@
           "chat"
         ],
         "summary": "Chat",
-        "description": "Start or continue a thread on the selected device.\n\nThe spec event includes card_id and, for selection-target cards, selection_count.\nWith capture disabled, the host omits sketch images and the harness disables image\nattachments (images_disabled) and the look tool.",
+        "description": "Start or continue a thread on the selected device.\n\nThe spec event includes card_id and, for selection-target cards, selection_count.\nFor a view activation, spec.action contains kind \"open_view\" and the view name.\nWith capture disabled, the host omits sketch images and the harness disables image\nattachments (images_disabled) and the look tool.",
         "operationId": "chat_api_chat_post",
         "parameters": [
           {
@@ -2669,7 +2669,7 @@
           "bridge"
         ],
         "summary": "Draft Tool",
-        "description": "Draft with a selected or built-in reference. Validate and sample-compile when connected.\nUp to two model repairs. Remaining problems and diagnostics accompany the editable pack.",
+        "description": "Draft with a selected or built-in reference. Validate and sample-compile when connected.\nUp to two model repairs. Remaining problems and diagnostics accompany the editable pack.\nA model refusal returns 422 ``draft_refused`` with its message for the designer.",
         "operationId": "draft_tool_api_v1_bridge_tools_draft_post",
         "parameters": [
           {
@@ -3685,7 +3685,7 @@
           "bridge"
         ],
         "summary": "Dry Run Code",
-        "description": "``dry_run.dry_run_code``: run the snippet in the open model inside a transaction group\nthe add-in always rolls back - nothing is kept, the undo stack is untouched, so no\nconfirmation and no token (the package's rule: the gate takes no part in a dry run).\nThe package's reply as it is (``{success, rolled_back, result, error, diagnostics,\nchanges, failures, fingerprint, evidence_id, hint, warnings}``); each request that\nreaches the add-in leaves a ``dry_run`` line in the evidence ledger of this device's\nscope. Draft diagnostics may include the original ``template_column``.\n``pack`` + ``values`` instead of ``code``: the draft's template filled by the\npackage first, exactly the code the saved pack would send. Code the sandbox refuses is\nanswered before Revit is needed (``error: \"blocked\"``); no Revit to ask is 503\n``revit_unreachable``. On a cloud host 429 ``rate_limited`` past ``/spec/confirm``'s\nlimit.",
+        "description": "``dry_run.dry_run_code``: run the snippet in the open model inside a transaction group\nthe add-in always rolls back - nothing is kept, the undo stack is untouched, so no\nconfirmation and no token (the package's rule: the gate takes no part in a dry run).\nThe reply includes ``{success, rolled_back, result, error, diagnostics,\nchanges, failures, fingerprint, evidence_id, hint, warnings}``. An active-view transaction\nerror includes a hint to switch views in chat. Each request that\nreaches the add-in leaves a ``dry_run`` line in the evidence ledger of this device's\nscope. Draft diagnostics may include the original ``template_column``.\n``pack`` + ``values`` instead of ``code``: the draft's template filled by the\npackage first, exactly the code the saved pack would send. Code the sandbox refuses is\nanswered before Revit is needed (``error: \"blocked\"``); no Revit to ask is 503\n``revit_unreachable``. On a cloud host 429 ``rate_limited`` past ``/spec/confirm``'s\nlimit.",
         "operationId": "dry_run_code_api_v1_bridge_dry_run_post",
         "requestBody": {
           "content": {

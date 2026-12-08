@@ -1,12 +1,12 @@
 [project]
 name = "revit-bridge-web"
-version = "0.4.0"
+version = "0.4.1"
 description = "Deploy-anywhere demo host for revit-bridge"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
-  "revit-harness==0.1.1",
+  "revit-harness==0.1.3",
   "revit-bridge==0.14.0",
   "fastapi>=0.118",
   "uvicorn[standard]>=0.30",

@@ -96,7 +96,7 @@ export default function ToolDrawer({ onExample }: { onExample: (example: string)
     {open && <dialog ref={dialog} className="tool-drawer drawer-shell" aria-label={uiText("Tool catalog")} onCancel={close}>
       <header className="panel-head"><h2><Icon name="Tools" />{uiText("Tool catalog")} <span className="badge">{total}</span></h2>
         <button className="icon-button btn-ghost" type="button" onClick={close}><Icon name="close" /><span className="sr-only">{uiText("Close")}</span></button></header>
-      <p>{uiText("Chat can read the project snapshot, levels, types and selection. It says when a tool is missing and uses saved tools only.")}
+      <p>{uiText("Chat can read the project snapshot, levels, types and selection. Ask it to switch to a named view or run a saved tool.")}
         {' '}<a href="/capabilities/authoring">{uiText("Create a tool")}</a></p>
       <div className="toolbar"><span className={"badge " + (health?.revit_connected ? "success" : "neutral")}>Revit · {health ? (health.revit_connected ? uiText("Connected") : uiText("Disconnected")) : uiText("Unknown")}
         </span><span className="badge">{uiText("Allow my tools")} · {typeof health?.user_tools_allowed === 'boolean'
