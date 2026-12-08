@@ -1,6 +1,6 @@
 /* Shared API types (mirrors docs/api-v1.json). */
 
-import type { Mention, MentionItem, StageEvent, ToolEvent, TraceEvent, UsageEvent } from './hostv2'
+import type { Mention, StageEvent, ToolEvent, TraceEvent, UsageEvent } from './hostv2'
 
 export interface RevitHealthResponse {
   selection_state_supported?: boolean | null
@@ -165,32 +165,15 @@ export interface Skill {
   raw?: string
 }
 
-export type PlanStatus = 'pending' | 'proposed' | 'done' | 'failed' | 'skipped'
-export interface PlanStep {
-  id: string
-  title: string
-  status: PlanStatus
-  evidence_id?: string
-}
-export interface TaskPlan {
-  plan_id: string
-  workflow?: string
-  steps: PlanStep[]
-}
-
 export interface ChatMessage {
-  reviewReturn?: { note: string; textOffset: number; cardsBefore: number }
+  proposal?: Extract<HostEvent, { type: 'spec' }>
+  receipt?: ExecutionResult
+  attachment?: Record<string, unknown>
+  look?: Record<string, unknown>
   sketch?: { image: string; view_name: string; lines: number }   // the sketch sent with a user message
-  images?: ViewImage[]
-  missingTool?: MissingTool
   currentSelection?: number
-  selectionOmissions?: Record<string, number>
-  imageNotice?: string
-  plan?: TaskPlan
-  stepResults?: Record<string, ExecutionResult>
   continuesTurn?: boolean
   form?: DesignerForm
-  supervisorForm?: boolean
   answered?: 'form' | 'text' | 'replaced' | 'invalid' | 'execution'
   role: 'user' | 'assistant' | 'host'   // host: a note from the page itself, e.g. the execution result going to the model
   content: string
@@ -198,14 +181,8 @@ export interface ChatMessage {
   mentions?: SentMention[]              // user: the model items picked in it, with what the host found
 }
 
-/* A pick in a sent message. status: 'pending' until the turn's mentions event says more;
-   'resolved' (checked against the model: the model got it), 'not_found' and 'invalid'
-   (not sent to the model; reason as the host gave it), 'unresolved' (the model could not
-   be asked, e.g. Revit was not connected; not sent either). */
-export type MentionStatus = 'pending' | 'resolved' | 'not_found' | 'invalid' | 'unresolved'
 export interface SentMention extends Mention {
-  status: MentionStatus
-  reason?: string
+  status: 'pending' | 'resolved'
 }
 
 /* A pick as POST /api/chat takes it: the kind and the element id (the host also takes a
@@ -214,23 +191,6 @@ export interface MentionRef {
   document_id?: string
   kind: string
   id: number
-}
-
-/* One pick the host could not use (event: mentions): as the request named it, and why. */
-export interface MentionProblem {
-  kind: string | null
-  id: unknown
-  reason: string
-}
-
-/* event: mentions - the turn's first frame when the message carried picks. */
-export interface MentionReport {
-  current_selection?: {count: number; document_id: string; omitted?: Record<string, number>}
-  resolved: (MentionItem & Record<string, unknown>)[]
-  not_found: MentionProblem[]
-  invalid: MentionProblem[]
-  unresolved: MentionProblem[]
-  warnings?: string[]
 }
 
 /* -- the host loop (POST /api/chat), spec 10.10 ------------------------------------ */
@@ -249,6 +209,7 @@ export interface TaskSpec {
 export interface SpecParameter {
   name: string
   value: unknown
+  display?: string | null
   unit?: string | null
   source: string
   evidence: string
@@ -317,8 +278,6 @@ export interface DesignerOption {
 }
 
 export interface DesignerForm {
-  selection?: SelectionQuestion
-  workflow_preview?: { summary: string; steps: { title: string; tool: string }[] }
   ask_id: string
   questions: { id: string; text: string; options: DesignerOption[]; allow_other?: boolean; multiple?: boolean }[]
 }
@@ -370,52 +329,28 @@ export interface SketchDraft {
 
 export interface HostRequest {
   sketch?: { capture_id: string; strokes: number[][][]; level?: string; image?: string }
-  selection_answer?: string
-  hidden_captures?: string[]
   current_selection?: SelectionState
-  run?: 'confirm' | 'auto'
   answers?: DesignerAnswers
-  message?: string
-  execution?: ExecutionResult
+  message: string
   session_id: string | null
-  bridge?: boolean
   mentions?: MentionRef[]
-  mode?: string    // harness profile name or auto; absent: the host's default
-}
-
-export interface Review {
-  verdict: 'pass' | 'revise'
-  note: string
-  sent_back?: boolean
 }
 
 /* The SSE events of one turn, as chatEvents() yields them. */
 export type HostEvent =
-  | ({ type: 'review' } & Review)
-  | ({ type: 'missing_tool' } & MissingTool)
-  | { type: 'ask_selection'; ask_id: string; selection: SelectionQuestion }
-  | ({ type: 'view_image' } & ViewImage)
-  | { type: 'capture_context'; states: Record<string, string> }
-  | { type: 'image_notice'; reason: string }
-  | ({ type: 'plan' } & TaskPlan)
+  | { type: 'context' | 'look'; data: Record<string, unknown> }
   | ({ type: 'questions' } & DesignerForm)
   | { type: 'session'; id: string }
   | { type: 'token'; text: string }
   | { type: 'spec'; spec: TaskSpec; card: string; errors: SpecError[]; reconcile: ReconcileResult | null;
-      run?: 'confirm' | 'auto'; run_reason?: string; selection_reference?: SelectionReference; assistant_selection?: AssistantSelection;
+      card_id?: string;
       reconcile_error?: { error: string; message?: string } }
   | { type: 'execution'; execution: ExecutionResult }
-  | ({ type: 'mentions' } & MentionReport)   // what the host found for the message's picks
   | StageEvent | ToolEvent | UsageEvent      // what the host did: its stage, each tool call, each model call's tokens
-  | { type: 'error'; detail: string }
+  | { type: 'error'; detail: string; code?: string }
   | { type: 'done' }
 
 export interface SelectionState { document_id: string; stamp: string; count: number }
-export interface SelectionReference extends SelectionState { categories: Record<string, number>; categories_partial?: boolean }
-export interface MissingTool { request: string; question: string; choices: Record<'authoring' | 'remote_mcp' | 'dismiss', string> }
-export interface SelectionQuestion { prompt: string; mode: 'single' | 'multiple' | 'box'; category?: string }
-export interface AssistantSelection { tool: string; count: number | null; ids: string[] }
-export interface ViewImage { context_reason?: string; capture_id: string; png_base64: string; width: number; height: number; view_name: string }
 
 export interface HostFunction {
   name: string

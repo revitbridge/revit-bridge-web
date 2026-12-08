@@ -179,11 +179,11 @@ describe('workbenchApi', () => {
   it('list gives name, description, builtin, origin and the directory when the host names it', async () => {
     const calls = stubFetch({ body: [
       { name: 'create_wall', description: 'Wall', version: '1.0.0', parameters: [], preconditions: [], validator: null, used: 0, builtin: true, origin: 'builtin' },
-      { name: 'mine', description: 'Mine', version: '1.0.0', parameters: [], preconditions: [], validator: null, used: 2, builtin: false, origin: 'user', directory: 'C:/x/capabilities' },
+      { name: 'mine', description: 'Mine', version: '1.0.0', parameters: [], preconditions: [], validator: null, used: 2, builtin: false, origin: 'user', directory: '/fixture/capabilities' },
     ] })
     expect(await workbenchApi.list()).toEqual([
       { name: 'create_wall', description: 'Wall', builtin: true, origin: 'builtin' },
-      { name: 'mine', description: 'Mine', builtin: false, origin: 'user', directory: 'C:/x/capabilities' },
+      { name: 'mine', description: 'Mine', builtin: false, origin: 'user', directory: '/fixture/capabilities' },
     ])
     expect(calls[0].url).toBe('/api/v1/bridge/tools')
   })

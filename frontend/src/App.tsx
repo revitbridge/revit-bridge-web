@@ -12,11 +12,10 @@ import EvidencePage from './components/pages/EvidencePage'
 import TokenPage from './components/pages/TokenPage'
 import ModelSettings from './components/pages/ModelSettings'
 import ModelPopover from './components/connect/ModelPopover'
-import WorkflowsPage from './components/workflows/WorkflowsPage'
 import RemoteMcpSettings from './components/pages/RemoteMcpSettings'
 import { currentPath, showPath, TABS, viewOf, type SettingsView, type View } from './route'
 
-const tabsZh = { Chat: '对话', Tools: '工具', Workflows: '工作流', Evidence: '证据', Settings: '设置' }
+const tabsZh = { Chat: '对话', Tools: '工具', Evidence: '证据', Settings: '设置' }
 
 function useConnection() {
   const device = useSessionStore(s => s.deviceId)
@@ -83,16 +82,12 @@ export default function App({ path }: { path?: string }) {
       {active === 'Chat' && <>
         {!features.serverModel && !(features.byoModel && guestModel) &&
           <div className="configuration-notice"><a href="/settings">{uiText("Open Settings to configure a model and start chatting.")}</a></div>}
-        <TaskPage initialTool={view.tool} support={!health?.connected ? 'offline' : health.selection === false ? 'legacy' : 'ready'}
-          onDestination={(destination, brief) => setView(destination === 'authoring'
-            ? { tab: 'Tools', capabilities: 'authoring', brief }
-            : { tab: 'Settings', capabilities: 'packs', settings: 'remote-mcp' })} />
+        <TaskPage initialTool={view.tool} support={!health?.connected ? 'offline' : health.selection === false ? 'legacy' : 'ready'} />
       </>}
       {active === 'Tools' && <CapabilitiesPage view={view.capabilities} brief={view.brief} connected={health?.connected} onConnectionLost={refresh} tool={view.tool}
         onSavedLink={(tool, chat) => setView({ tab: chat ? 'Chat' : 'Tools', capabilities: 'packs', tool })}
         onRemote={() => setView({ tab: 'Settings', capabilities: 'packs', settings: 'remote-mcp' })} onView={capabilities => setView({ ...view, capabilities, tool: undefined })} />}
       {active === 'Evidence' && <EvidencePage />}
-      {active === 'Workflows' && <WorkflowsPage />}
       {active === 'Settings' && <div className="settings-layout">
         <nav className="settings-nav" aria-label={uiText("Settings")}>{(Object.keys(sections) as SettingsView[]).map(s =>
           <button key={s} className={`subtab${s === settings ? ' is-active' : ''}`}

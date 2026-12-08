@@ -32,7 +32,7 @@ _log = logging.getLogger("backend.logs")
 RETENTION_DAYS = 90
 MAX_TEXT = 10_000
 MAX_MODEL_NAME = 200
-# The largest token count kept as a number (backend.llm.MAX_COUNT): a count beyond it, or a
+# The largest token count kept as a number (revit_harness.llm.MAX_COUNT): a count beyond it, or a
 # sum that passes it, is unknown - never an overflow, never a dropped row.
 MAX_COUNT = 2 ** 53
 _TOKEN_COLUMNS = ("input", "output", "cache_read", "cache_write")
@@ -258,11 +258,6 @@ class InteractionLogStore:
                     )
             except Exception as exc:  # noqa: BLE001
                 _log.error("failed to write a model call: %s", exc)
-
-    def mark_auto(self, session_id: str, turn: int, label: str) -> None:
-        with self._lock, contextlib.closing(self._conn()) as conn, conn:
-            conn.execute("UPDATE llm_calls SET run = 'auto', run_label = COALESCE(run_label, ?) "
-                         "WHERE session_id = ? AND turn = ?", (label, session_id, turn))
 
     def calls_of_session(self, session_id: str) -> list[dict]:
         """Every model call of one session, oldest first."""

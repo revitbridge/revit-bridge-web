@@ -3,41 +3,88 @@
   "info": {
     "title": "revit-bridge-web",
     "description": "Demo host for revit-bridge: a thin HTTP surface over the package, a WebSocket relay for remote add-ins and a bring-your-own-model chat.",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
-    "/api/chat/{session_id}/captures": {
-      "delete": {
+    "/api/chat": {
+      "post": {
         "tags": [
           "chat"
         ],
-        "summary": "Clear Captures",
-        "description": "Release this device's session captures when the designer starts a new conversation.",
-        "operationId": "clear_captures_api_chat__session_id__captures_delete",
+        "summary": "Chat",
+        "description": "Start or continue a thread on the selected device.\n\nThe spec event includes card_id and, for selection-target cards, selection_count.\nWith capture disabled, the host omits sketch images and the harness disables image\nattachments (images_disabled) and the look tool.",
+        "operationId": "chat_api_chat_post",
         "parameters": [
           {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
+            "name": "x-run-label",
+            "in": "header",
+            "required": false,
             "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100,
-              "title": "Session Id"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Run-Label"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused as requested (confirmation_required, invalid_category, unknown_kind, blocked, no_validator)",
+            "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
               }
             }
           },
           "403": {
             "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or expired thread (unknown_session)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Would change what must stay (builtin_read_only: built-in packs are read-only; pack_exists: a user pack of that name exists, import with overwrite=true to replace it)",
             "content": {
               "application/json": {
                 "schema": {
@@ -55,18 +102,48 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests from this address (rate_limited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Revit unavailable or host busy (revit_unreachable, chat_busy, sessions_full)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
     },
-    "/api/chat": {
+    "/api/chat/{session_id}/approval": {
       "post": {
         "tags": [
           "chat"
         ],
-        "summary": "Chat",
-        "operationId": "chat_api_chat_post",
+        "summary": "Approval",
+        "description": "Approve or decline the displayed card. A missing card_id returns HTTP 422.\n\nThe card_changed SSE error includes pending: true for a stale card_id, or false\nwhen a pack default changed and the harness cleared the card. A changed target\nselection clears the card with selection_changed. These refusals precede execution.",
+        "operationId": "approval_api_chat__session_id__approval_post",
         "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
           {
             "name": "x-run-label",
             "in": "header",
@@ -80,10 +157,8 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional name of a measured run (the token bench): stored with every model call of this turn in llm_calls, read back with GET /api/usage/runs. 1-64 characters of A-Z a-z 0-9 _ . - (not . or ..); anything else is 422 invalid_args.",
               "title": "X-Run-Label"
-            },
-            "description": "Optional name of a measured run (the token bench): stored with every model call of this turn in llm_calls, read back with GET /api/usage/runs. 1-64 characters of A-Z a-z 0-9 _ . - (not . or ..); anything else is 422 invalid_args."
+            }
           }
         ],
         "requestBody": {
@@ -91,24 +166,88 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChatRequest"
+                "$ref": "#/components/schemas/Approval"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "SSE conversation. The questions event carries ask_id and 1-4 questions with id, text, options, allow_other and multiple. A workflow Run form includes workflow_preview with summary and ordered steps (title, tool). Reply with a message and optional answers. The plan event carries plan_id and steps with id, title, status and optional evidence_id. A saved workflow adds its name as plan.workflow. The host builds its next spec from recorded results. A spec using an assistant-set selection includes assistant_selection with tool, count and a bounded list of ids. A card targeting a large current selection includes selection_reference with its count, categories, stamp and document_id. The mentions event reports omitted automatic picks by reason in current_selection.omitted. ask_selection starts a selection watch in the active page. Reply with selection_answer and mentions. view_image carries the capture_id, PNG, view name and dimensions. capture_context reports per-image delivery, including described when the looker supplied text for the planner. image_notice explains disabled image input. missing_tool offers local navigation choices. A new planner stage can propose the next step in the same stream.",
+            "description": "Successful Response",
             "content": {
-              "text/event-stream": {}
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "Refused as requested (confirmation_required, invalid_category, unknown_kind, blocked, no_validator)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or expired thread (unknown_session)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Would change what must stay (builtin_read_only: built-in packs are read-only; pack_exists: a user pack of that name exists, import with overwrite=true to replace it)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid approval body (invalid_args) or no pending card (not_ready)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests from this address (rate_limited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Revit unavailable or host busy (revit_unreachable, chat_busy)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -258,8 +397,7 @@
                   "enum": [
                     "shared",
                     "planner",
-                    "analyst",
-                    "supervisor"
+                    "looker"
                   ],
                   "type": "string"
                 },
@@ -1683,7 +1821,7 @@
           "bridge"
         ],
         "summary": "Host Functions",
-        "description": "Native view functions available to the planner.",
+        "description": "Native view functions available in the host catalog.",
         "operationId": "host_functions_api_v1_bridge_host_functions_get",
         "responses": {
           "200": {
@@ -3226,7 +3364,7 @@
           "bridge"
         ],
         "summary": "Run Tool",
-        "description": "``run_pack``: the confirmed pack under its token - health, render, sandbox, preconditions,\nvalidator, evidence, all in the package. An unknown pack is 404 and a missing token\n400 ``confirmation_required`` before anything else is looked at. With a claimed plan\ntoken, execution failures including ``unknown_tool`` and ``revit_unreachable`` return\nHTTP 200 with ``success: false`` so the supervisor can handle the step's receipt.",
+        "description": "``run_pack``: the confirmed pack under its token - health, render, sandbox, preconditions,\nvalidator, evidence, all in the package. An unknown pack is 404 and a missing token\n400 ``confirmation_required`` before execution.",
         "operationId": "run_tool_api_v1_bridge_tools__name__run_post",
         "parameters": [
           {
@@ -3317,7 +3455,7 @@
           "bridge"
         ],
         "summary": "Reconcile Spec",
-        "description": "``reconcile``: the draft TaskSpec against the snapshot (given, or taken now). A\nparameter bound to a pick (evidence ``mention:<kind>#<id>``) that is not one verified in\nthe chat session ``session_id`` for this device, or not bound as that pick is, is 422\n``invalid_spec`` with ``errors`` of code ``unknown_mention``, before Revit is asked.",
+        "description": "Reconcile a workbench draft with a supplied or live snapshot.",
         "operationId": "reconcile_spec_api_v1_bridge_spec_reconcile_post",
         "requestBody": {
           "content": {
@@ -3387,7 +3525,7 @@
           "bridge"
         ],
         "summary": "Confirm Spec",
-        "description": "``validate_spec`` + ``Gate.issue(channel=\"host_ui\")``: the designer confirmed the card.\nReturns ``{token, spec_hash, expires_at, card}``; an invalid spec is 422 ``{errors}`` -\na parameter bound to a pick that is not one verified in the chat session ``session_id``\nfor this device (or not bound as that pick is) among them, code ``unknown_mention``. A\nspec that binds picks has them read again from the open model first (``recheck_picks``):\none gone, renamed, or changed in element category, family or type name since selection is ``unknown_mention`` too; no Revit to ask is 503\n``revit_unreachable`` (503 ``revit_error``, 504 ``revit_timeout``). A spec without picks\nneeds no Revit here unless it uses a selection reference. The host checks its document and stamp\nbefore issuing a token and returns 409 selection_changed if they differ. The token belongs to the browser session and never enters the model\ncontext.",
+        "description": "Validate a workbench spec and issue its single-use, scoped confirmation.",
         "operationId": "confirm_spec_api_v1_bridge_spec_confirm_post",
         "requestBody": {
           "content": {
@@ -4118,735 +4256,6 @@
         }
       }
     },
-    "/api/v1/bridge/workflows": {
-      "get": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "List Workflows",
-        "operationId": "list_workflows_api_v1_bridge_workflows_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "type": "array",
-                  "title": "Response List Workflows Api V1 Bridge Workflows Get"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/bridge/workflows/validate": {
-      "post": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Validate",
-        "operationId": "validate_api_v1_bridge_workflows_validate_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "title": "Definition"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "type": "object",
-                  "title": "Response Validate Api V1 Bridge Workflows Validate Post"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/bridge/workflows/import": {
-      "post": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Import Workflow",
-        "operationId": "import_workflow_api_v1_bridge_workflows_import_post",
-        "parameters": [
-          {
-            "name": "overwrite",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Overwrite"
-            }
-          },
-          {
-            "name": "x-admin-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Admin-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Import Workflow Api V1 Bridge Workflows Import Post"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Would change what must stay (builtin_read_only: built-in packs are read-only; pack_exists: a user pack of that name exists, import with overwrite=true to replace it)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "X-Admin-Token missing or wrong (admin_required), or a device key that does not verify (invalid_device_key)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No ADMIN_PASSWORD on this host: packs cannot be changed (admin_disabled)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "description": "UTF-8 workflow YAML, at most 256 KiB.",
-          "content": {
-            "text/yaml": {
-              "schema": {
-                "type": "string",
-                "contentMediaType": "application/octet-stream",
-                "title": "Yaml"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/bridge/workflows/{name}": {
-      "put": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Save Workflow",
-        "operationId": "save_workflow_api_v1_bridge_workflows__name__put",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          },
-          {
-            "name": "overwrite",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Overwrite"
-            }
-          },
-          {
-            "name": "x-admin-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Admin-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true,
-                "title": "Definition"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Save Workflow Api V1 Bridge Workflows  Name  Put"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Would change what must stay (builtin_read_only: built-in packs are read-only; pack_exists: a user pack of that name exists, import with overwrite=true to replace it)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "X-Admin-Token missing or wrong (admin_required), or a device key that does not verify (invalid_device_key)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No ADMIN_PASSWORD on this host: packs cannot be changed (admin_disabled)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Get Workflow",
-        "operationId": "get_workflow_api_v1_bridge_workflows__name__get",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Workflow Api V1 Bridge Workflows  Name  Get"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (unknown_tool, unknown_evidence)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Delete Workflow",
-        "operationId": "delete_workflow_api_v1_bridge_workflows__name__delete",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          },
-          {
-            "name": "x-admin-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Admin-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Delete Workflow Api V1 Bridge Workflows  Name  Delete"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (unknown_tool, unknown_evidence)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "X-Admin-Token missing or wrong (admin_required), or a device key that does not verify (invalid_device_key)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No ADMIN_PASSWORD on this host: packs cannot be changed (admin_disabled)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/bridge/workflows/tools/{name}/result-paths": {
-      "get": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Result Paths",
-        "description": "Paths shown by fixture expectations or explicit fields in a simple returned object.",
-        "operationId": "result_paths_api_v1_bridge_workflows_tools__name__result_paths_get",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "title": "Response Result Paths Api V1 Bridge Workflows Tools  Name  Result Paths Get"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (unknown_tool, unknown_evidence)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/bridge/workflows/{name}/export": {
-      "get": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Export Workflow",
-        "operationId": "export_workflow_api_v1_bridge_workflows__name__export_get",
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "text/yaml": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Slot header missing or wrong (missing_slot, invalid_slot_token)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found (unknown_tool, unknown_evidence)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/bridge/workflows/optimize-text": {
-      "post": {
-        "tags": [
-          "bridge"
-        ],
-        "summary": "Optimize Text",
-        "description": "Suggest wording for an unsaved workflow using only its text, step metadata and parameter names.",
-        "operationId": "optimize_text_api_v1_bridge_workflows_optimize_text_post",
-        "parameters": [
-          {
-            "name": "x-admin-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Admin-Token"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TextSuggestion"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Body or query parsed but not valid (invalid_args, invalid_spec, invalid_snapshot, invalid_pack)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many requests from this address (rate_limited)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "X-Admin-Token missing or wrong (admin_required), or a device key that does not verify (invalid_device_key)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No model configured (model_required) or admin access disabled",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid model settings (model_error)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The definition exceeds 64 KiB (definition_too_large)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Model call failed or output was unusable (model_error, invalid_suggestion)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "definition": {
-                    "additionalProperties": true,
-                    "description": "Current workflow definition, up to 64 KiB of UTF-8 JSON.",
-                    "title": "Definition",
-                    "type": "object"
-                  },
-                  "language": {
-                    "enum": [
-                      "en",
-                      "zh"
-                    ],
-                    "title": "Language",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "definition",
-                  "language"
-                ],
-                "title": "OptimizeTextRequest",
-                "type": "object"
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/bridge/devices/pair": {
       "post": {
         "tags": [
@@ -5172,7 +4581,7 @@
           "meta"
         ],
         "summary": "Config Json",
-        "description": "Runtime configuration for the SPA (read once at startup). ``features.chatModes``\nlists the chat modes the caller may pick: on a cloud host every mode only with the\nright ``X-Admin-Token``, else ``auto`` alone.",
+        "description": "Public runtime configuration for the SPA.",
         "operationId": "config_json_config_json_get",
         "responses": {
           "200": {
@@ -5231,6 +4640,31 @@
           "id"
         ],
         "title": "AnswerItem"
+      },
+      "Approval": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "decline"
+            ],
+            "title": "Decision"
+          },
+          "card_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Card Id",
+            "description": "The card_id from the displayed spec event."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision",
+          "card_id"
+        ],
+        "title": "Approval"
       },
       "Call": {
         "properties": {
@@ -5467,67 +4901,24 @@
       },
       "ChatRequest": {
         "properties": {
-          "sketch": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChatSketch"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Lines the designer drew on a view capture, with a designer-typed bridge message."
+          "message": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Message"
           },
-          "current_selection": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SelectionState"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Selection observed with a designer-typed bridge message. The host verifies IDs or attaches a stamped reference above the combined 20-pick limit."
-          },
-          "selection_answer": {
+          "session_id": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 100
+                "maxLength": 100,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Selection Answer",
-            "description": "ask_id answered by document-scoped element mentions"
-          },
-          "hidden_captures": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "maxLength": 100,
-                  "minLength": 1
-                },
-                "type": "array",
-                "maxItems": 32
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hidden Captures",
-            "description": "Exclude these session captures from planner context"
-          },
-          "run": {
-            "type": "string",
-            "enum": [
-              "confirm",
-              "auto"
-            ],
-            "title": "Run",
-            "default": "confirm"
+            "title": "Session Id"
           },
           "answers": {
             "anyOf": [
@@ -5539,77 +4930,40 @@
               }
             ]
           },
-          "message": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 8000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Message"
-          },
-          "execution": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execution"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "bridge": {
-            "type": "boolean",
-            "title": "Bridge",
-            "default": true
-          },
           "mentions": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ChatMention"
-                },
-                "type": "array",
-                "maxItems": 20
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Mentions",
-            "description": "The designer's picks in this message (with message and the bridge only), checked against the open model before the model is called: the event mentions reports each, and the verified ones reach the model as the package's selections block."
+            "items": {
+              "$ref": "#/components/schemas/ChatMention"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Mentions"
           },
-          "mode": {
+          "sketch": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 32
+                "$ref": "#/components/schemas/ChatSketch"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Mode",
-            "description": "A built-in or configured harness profile name. Unknown names return 422. Auto (auto, absent or null) runs /config.json features.chatModeDefault. A local host honours a profile choice. A cloud host requires the admin token to override its default. Without the bridge the request runs as single. The first stage event names the profile."
+            ]
+          },
+          "current_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelectionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
+        "additionalProperties": false,
         "type": "object",
+        "required": [
+          "message"
+        ],
         "title": "ChatRequest"
       },
       "ChatSketch": {
@@ -5662,8 +5016,7 @@
                 "type": "null"
               }
             ],
-            "title": "Image",
-            "description": "base64 PNG: the capture with the designer's lines on it"
+            "title": "Image"
           }
         },
         "additionalProperties": false,
@@ -5672,8 +5025,7 @@
           "capture_id",
           "strokes"
         ],
-        "title": "ChatSketch",
-        "description": "Lines the designer drew on a view capture from ``POST /api/v1/bridge/sketch/capture``. The\nhost converts the strokes to model coordinates with the frame it kept for that capture and\nappends them to the message as text; ``image`` (the capture with the lines drawn on it, a PNG\nof the capture's size) can go to a vision-enabled planner or the profile's looker."
+        "title": "ChatSketch"
       },
       "CheckCodeRequest": {
         "properties": {
@@ -5752,34 +5104,10 @@
             "type": "object",
             "title": "Spec"
           },
-          "selection_reference": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SelectionState"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Observed selection identity on this chat card"
-          },
           "confirmed_by": {
             "type": "string",
             "title": "Confirmed By",
             "default": "designer"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id",
-            "description": "The chat session the spec comes from (the X-Session-Id of /api/chat): a parameter bound to a pick (evidence mention:<kind>#<id>) must be one the designer made and the package verified in that session. Without it no such binding is accepted."
           }
         },
         "type": "object",
@@ -6328,8 +5656,7 @@
               "enum": [
                 "shared",
                 "planner",
-                "analyst",
-                "supervisor"
+                "looker"
               ]
             },
             "type": "object",
@@ -6348,12 +5675,7 @@
             },
             "propertyNames": {
               "enum": [
-                "analyst",
                 "planner",
-                "supervisor",
-                "optimizer",
-                "reviewer",
-                "scout",
                 "looker"
               ]
             },
@@ -6496,8 +5818,7 @@
             "enum": [
               "shared",
               "planner",
-              "analyst",
-              "supervisor"
+              "looker"
             ],
             "title": "Role",
             "default": "shared"
@@ -6547,19 +5868,6 @@
               }
             ],
             "title": "Snapshot"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id",
-            "description": "The chat session the spec comes from (the X-Session-Id of /api/chat): a parameter bound to a pick (evidence mention:<kind>#<id>) must be one the designer made and the package verified in that session. Without it no such binding is accepted."
           }
         },
         "type": "object",
@@ -6903,12 +6211,7 @@
           "role": {
             "type": "string",
             "enum": [
-              "analyst",
               "planner",
-              "supervisor",
-              "optimizer",
-              "reviewer",
-              "scout",
               "looker"
             ],
             "title": "Role"
@@ -7229,31 +6532,6 @@
         ],
         "title": "Status"
       },
-      "TextSuggestion": {
-        "properties": {
-          "summary": {
-            "type": "string",
-            "maxLength": 120,
-            "title": "Summary"
-          },
-          "description": {
-            "type": "string",
-            "maxLength": 4000,
-            "title": "Description"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          }
-        },
-        "type": "object",
-        "required": [
-          "summary",
-          "description",
-          "model"
-        ],
-        "title": "TextSuggestion"
-      },
       "TokenInfo": {
         "properties": {
           "id": {
@@ -7534,19 +6812,6 @@
             "maxLength": 100,
             "minLength": 1,
             "title": "Watch Id"
-          },
-          "ask_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ask Id"
           },
           "prompt": {
             "anyOf": [

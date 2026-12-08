@@ -38,10 +38,10 @@ def test_local_is_the_default_and_reports_no_admin_and_no_devices():
     assert s.unused_variables == ()
     assert s.config_json() == {"apiBase": "", "wsBase": "", "features": {
         "mode": "local", "byoModel": False, "serverModel": False, "admin": False, "maxDevices": 0,
-        "runModes": ["confirm", "auto"],
-        "autoRun": {"max_steps": 8, "excluded_tools": ["delete_elements", "delete_selected", "delete_elements_by_category"]},
+
+
         "authoring": True,
-        "roles": True, "chatModes": ["auto", "single", "roles", "roles_analyst"], "chatModeDefault": "roles",
+
         "slotTokenRequired": False, "maxSlots": 0}}
     assert WebSettings.from_env({"DEPLOY_MODE": " Local "}).mode == "local"
     assert WebSettings.from_env({"DEPLOY_MODE": "CLOUD", "ADMIN_PASSWORD": "pw"}).mode == "cloud"
@@ -291,15 +291,15 @@ def test_a_local_host_publishes_no_relay(make_client, local_env):
     client = make_client(**LOCAL)
     assert client.get("/config.json").json()["features"] == {
         "mode": "local", "byoModel": False, "serverModel": False, "admin": False, "maxDevices": 0,
-        "runModes": ["confirm", "auto"],
-        "autoRun": {"max_steps": 8, "excluded_tools": ["delete_elements", "delete_selected", "delete_elements_by_category"]},
+
+
         "authoring": True,
-        "roles": False, "chatModes": ["auto", "single", "roles", "roles_analyst"], "chatModeDefault": "single",
-        "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer", "reviewer", "scout", "looker"]},
+
+
         "slotTokenRequired": False, "maxSlots": 0,
-        "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None, "scout": None, "looker": None}, "modelsFile": False,
+        "models": {"planner": None, "looker": None}, "modelsFile": False,
         "modelLibrary": [],
-        "modelSelection": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None, "scout": None, "looker": None}}
+        "modelSelection": {"planner": None, "looker": None}}
     assert client.get(f"{B}/slots").json() == {"max_devices": 0, "connected": 0}
     service = client.get(f"{B}/service-health").json()
     assert service == {"status": "ok", "remote_relay_ready": False, "connected_devices": 0,
@@ -700,7 +700,10 @@ def test_a_cloud_host_keeps_its_own_protection(make_client, env):
     client = make_client()
     evil = {"Origin": "http://evil.example", "Content-Type": "text/plain"}
     assert client.request("POST", f"{B}/solidify", content="{}", headers=evil).status_code == 403   # admin first
-    assert client.request("POST", "/api/chat", content="{}", headers=evil).status_code == 422
+    assert client.request("POST", "/api/chat", content="{}", headers=evil).status_code == 403
+    paired = client.post(B + "/devices/pair", json={}).json()
+    device = {"X-Device-Id": paired["device_id"], "X-Device-Key": paired["browser_key"]}
+    assert client.request("POST", "/api/chat", content="{}", headers={**evil, **device}).status_code == 422
     assert client.request("DELETE", f"{B}/tools/create_beam", headers=evil).status_code == 403
     # With the token the request reaches the route, which keeps a built-in pack as it is.
     through = client.request("DELETE", f"{B}/tools/create_beam", headers={**evil, "X-Admin-Token": FIXTURE_ADMIN_PASSWORD})

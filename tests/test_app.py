@@ -13,7 +13,7 @@ def test_health_and_config_json(make_client, env):
     env.setenv("MAX_DEVICES", "3")
     client = make_client()
 
-    assert client.get("/health").json() == {"status": "ok", "version": "0.3.0"}
+    assert client.get("/health").json() == {"status": "ok", "version": "0.4.0"}
 
     resp = client.get("/config.json")
     assert resp.status_code == 200
@@ -27,22 +27,22 @@ def test_health_and_config_json(make_client, env):
             "serverModel": False,
             "admin": True,
             "maxDevices": 3,
-            # the suite's chat is the one loop (LLM_SINGLE_MODEL=1, tests/conftest.py)
-            "roles": False,
-            # a cloud host's visitor picks no mode (an admin may: tests/test_chat_modes.py)
-            "runModes": ["confirm"],
-            "autoRun": {"max_steps": 8, "excluded_tools": ["delete_elements", "delete_selected", "delete_elements_by_category"]},
+
+
+
+
+
             "authoring": False,
-            "chatModes": ["auto"],
-            "chatModeDefault": "single",
-            "harness": {"profiles": [], "roles": ["analyst", "planner", "supervisor", "optimizer", "reviewer", "scout", "looker"]},
+
+
+
             # kept until the connect page of 7.3 reads maxDevices
             "slotTokenRequired": False,
             "maxSlots": 3,
             # each role's model name: LLM_MODEL (unset here) without a models file
-            "models": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None, "scout": None, "looker": None},
+            "models": {"planner": None, "looker": None},
             "modelLibrary": [],
-            "modelSelection": {"analyst": None, "planner": None, "supervisor": None, "optimizer": None, "reviewer": None, "scout": None, "looker": None},
+            "modelSelection": {"planner": None, "looker": None},
             "modelsFile": False,
         },
     }
@@ -54,13 +54,14 @@ def test_settings_defaults_come_from_env_only():
     assert (s.host, s.port, s.max_devices, s.cors_origins) == ("0.0.0.0", 7860, 20, ())
     assert s.config_json() == {"apiBase": "", "wsBase": "", "features": {
         "mode": "cloud", "byoModel": True, "serverModel": False, "admin": True, "maxDevices": 20,
-        "roles": True, "chatModes": ["auto"], "chatModeDefault": "roles", "slotTokenRequired": False,
-        "runModes": ["confirm"],
-        "autoRun": {"max_steps": 8, "excluded_tools": ["delete_elements", "delete_selected", "delete_elements_by_category"]},
+
+        "slotTokenRequired": False,
+
+
         "authoring": False,
         "maxSlots": 20}}
-    # The analyst is off by default (planner + supervisor).
-    assert s.roles_analyst is False and s.chat_mode_default == "roles"
+
+
     s = WebSettings.from_env({"DEPLOY_MODE": "cloud", "ADMIN_PASSWORD": "pw",     # CORS_ORIGINS: cloud only
                               "LLM_BASE_URL": "https://m.example/v1", "LLM_MODEL": "m", "LLM_API_KEY": "k",
                               "CORS_ORIGINS": "https://a, https://b"})
@@ -213,14 +214,14 @@ def test_openapi_lists_the_v1_contract(client):
         "/api/v1/bridge/trigger-selection", "/api/v1/bridge/selection-state",
         "/api/v1/bridge/watch-selection", "/api/v1/bridge/watch-selection/{session_id}/{watch_id}",
         "/api/v1/bridge/host-functions",
-        "/api/v1/bridge/workflows", "/api/v1/bridge/workflows/{name}", "/api/v1/bridge/workflows/validate",
-        "/api/v1/bridge/workflows/import", "/api/v1/bridge/workflows/{name}/export",
-        "/api/v1/bridge/workflows/tools/{name}/result-paths", "/api/v1/bridge/workflows/optimize-text",
+
+
+
         "/api/v1/bridge/devices", "/api/v1/bridge/devices/{device_id}",
         "/api/v1/bridge/devices/pair", "/api/v1/bridge/devices/redeem",
         "/api/v1/bridge/revit-health", "/api/v1/bridge/service-health", "/api/v1/bridge/slots",
     }
-    assert {"/health", "/config.json", "/api/chat", "/api/skills", "/api/skills/import",
+    assert {"/health", "/config.json", "/api/chat", "/api/chat/{session_id}/approval", "/api/skills", "/api/skills/import",
             "/api/logs", "/api/logs/stats", "/api/logs/verify"} <= paths
     # Nothing from the retired RAG / orchestration surface survived.
     assert not [p for p in paths if any(k in p for k in ("generate", "orchestrate", "classify", "match-tool", "search", "t2r"))]

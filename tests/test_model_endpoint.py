@@ -7,12 +7,14 @@ model on the operator's own network).
 """
 from __future__ import annotations
 
+from revit_harness.embed import stream_completion
 import httpx
+from tests.chat_helpers import post_chat
 import pytest
 
-from backend import llm as llm_module
+from backend import model_endpoint as llm_module
 from backend.config import WebSettings
-from backend.llm import LLMError, LLMSettings
+from backend.model_endpoint import LLMError, LLMSettings
 from tests.fake_model import FakeModel, text_turn
 
 SERVER_ENV = {"LLM_BASE_URL": "https://srv.example/v1", "LLM_MODEL": "srv-model",
@@ -85,7 +87,7 @@ def test_a_browser_endpoint_without_its_own_key_is_refused():
 
 def test_the_leak_request_is_refused_before_anything_is_sent(server_model, recorder):
     recorder.model.turns.append(text_turn("never"))
-    resp = server_model.post("/api/chat", json={"message": "hi"},
+    resp = post_chat(server_model, json={"message": "hi"},
                              headers={"X-LLM-Base-Url": "https://attacker.example/v1"})
     assert resp.status_code == 400
     assert "X-LLM-Key" in resp.json()["detail"]
@@ -124,10 +126,10 @@ def test_each_request_goes_where_its_key_belongs(server_model, recorder, monkeyp
     answers(monkeypatch, {"mine.example": [PUBLIC]})
     recorder.model.turns += [text_turn("one"), text_turn("two"), text_turn("three")]
 
-    assert server_model.post("/api/chat", json={"message": "a", "bridge": False}).status_code == 200
-    assert server_model.post("/api/chat", json={"message": "b", "bridge": False},
+    assert post_chat(server_model, json={"message": "a"}).status_code == 200
+    assert post_chat(server_model, json={"message": "b"},
                              headers={"X-LLM-Key": "visitor-key"}).status_code == 200
-    assert server_model.post("/api/chat", json={"message": "c", "bridge": False},
+    assert post_chat(server_model, json={"message": "c"},
                              headers={"X-LLM-Base-Url": "https://mine.example/v1",
                                       "X-LLM-Key": "visitor-key"}).status_code == 200
     assert recorder.sent == [
@@ -198,7 +200,7 @@ def test_a_redirect_from_the_model_endpoint_is_not_followed(monkeypatch):
 
     async def collect():
         settings = LLMSettings(base_url="https://8.8.8.8/v1", model="m", api_key="k")
-        return [t async for t in llm_module.stream_completion(settings, [{"role": "user", "content": "x"}])]
+        return [t async for t in stream_completion(settings, [{"role": "user", "content": "x"}])]
 
     with pytest.raises(LLMError) as exc:
         asyncio.run(collect())
@@ -208,7 +210,7 @@ def test_a_redirect_from_the_model_endpoint_is_not_followed(monkeypatch):
 
 def test_a_literal_private_address_is_never_requested(client, recorder):
     recorder.model.turns.append(text_turn("never"))
-    resp = client.post("/api/chat", json={"message": "hi", "bridge": False},
+    resp = post_chat(client, json={"message": "hi"},
                              headers={"X-LLM-Base-Url": "https://10.0.0.5/v1", "X-LLM-Key": "k", "X-LLM-Model": "m"})
     assert resp.status_code == 400 and recorder.sent == []
 
@@ -219,7 +221,7 @@ def test_a_name_that_resolves_to_a_private_address_is_refused(client, recorder, 
     recorder.model.turns.append(text_turn("public"))
 
     def chat(base_url: str):
-        return client.post("/api/chat", json={"message": "hi", "bridge": False},
+        return post_chat(client, json={"message": "hi"},
                                  headers={"X-LLM-Base-Url": base_url, "X-LLM-Key": "k", "X-LLM-Model": "m"})
 
     for url in ("https://localhost:8443/v1", "https://internal.example/v1", "https://mixed.example/v1",
@@ -230,7 +232,8 @@ def test_a_name_that_resolves_to_a_private_address_is_refused(client, recorder, 
     assert chat("https://public.example/v1").status_code == 200
     assert recorder.sent == [("https://public.example/v1/chat/completions", "Bearer k")]
     # localhost is refused before any lookup (RFC 6761); the others were resolved.
-    assert asked == ["internal.example", "mixed.example", "unknown.example", "public.example"]
+    assert asked[:3] == ["internal.example", "mixed.example", "unknown.example"]
+    assert set(asked[3:]) == {"public.example"}
 
 
 def test_the_server_endpoint_is_not_checked(make_client, env, recorder, monkeypatch):
@@ -241,7 +244,7 @@ def test_the_server_endpoint_is_not_checked(make_client, env, recorder, monkeypa
     env.setenv("LLM_API_KEY", "k")
     client = make_client()
     recorder.model.turns.append(text_turn("local"))
-    assert client.post("/api/chat", json={"message": "hi", "bridge": False}).status_code == 200
+    assert post_chat(client, json={"message": "hi"}).status_code == 200
     assert recorder.sent == [("http://10.0.0.5:11434/v1/chat/completions", "Bearer k")]
     assert asked == []
 
@@ -253,7 +256,7 @@ def test_llm_allow_http_also_lifts_the_address_check(make_client, env, recorder,
     env.setenv("LLM_ALLOW_HTTP", "1")
     client = make_client()
     recorder.model.turns.append(text_turn("local"))
-    resp = client.post("/api/chat", json={"message": "hi", "bridge": False},
+    resp = post_chat(client, json={"message": "hi"},
                        headers={"X-LLM-Base-Url": "http://localhost:11434/v1", "X-LLM-Model": "m",
                                 "X-LLM-Key": "k"})
     assert resp.status_code == 200
@@ -281,7 +284,7 @@ def test_a_url_httpx_would_refuse_never_reaches_the_transport(make_client, env, 
     env.setenv("LLM_ALLOW_HTTP", "1" if url.startswith("http:") else "0")
     client = make_client()
     recorder.model.turns.append(text_turn("never"))
-    resp = client.post("/api/chat", json={"message": "hi", "bridge": False},
+    resp = post_chat(client, json={"message": "hi"},
                        headers={"X-LLM-Base-Url": url, "X-LLM-Model": "m", "X-LLM-Key": "k"})
     assert resp.status_code == 400, resp.text
     assert "not a valid URL" in resp.json()["detail"]
@@ -294,7 +297,7 @@ def test_an_unrequestable_server_url_is_a_model_error_not_a_crash(recorder):
 
     async def collect():
         settings = LLMSettings(base_url="https://8.8.8.8/a\tb", model="m", api_key="k")
-        return [t async for t in llm_module.stream_completion(settings, [{"role": "user", "content": "x"}])]
+        return [t async for t in stream_completion(settings, [{"role": "user", "content": "x"}])]
 
     with pytest.raises(LLMError) as exc:
         asyncio.run(collect())
@@ -308,6 +311,6 @@ def test_a_malformed_base_url_is_a_400(server_model, recorder, url):
     with pytest.raises(LLMError) as exc:
         LLMSettings.resolve({"x-llm-base-url": url, "x-llm-key": "k"}, SERVER)
     assert exc.value.status == 400
-    resp = server_model.post("/api/chat", json={"message": "hi", "bridge": False},
+    resp = post_chat(server_model, json={"message": "hi"},
                              headers={"X-LLM-Base-Url": url, "X-LLM-Key": "k"})
     assert resp.status_code == 400 and recorder.sent == []

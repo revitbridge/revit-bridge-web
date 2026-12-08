@@ -10,6 +10,7 @@ import sys
 from urllib.parse import quote
 
 import httpx
+from tests.chat_helpers import post_chat
 import pytest
 
 from backend.log_store import get_log_store
@@ -84,12 +85,12 @@ def test_env_key_never_follows_saved_endpoint(env, make_client, recorder, tmp_pa
     client = make_client()
     saved = save(client, role=scope, api_key=None)
     assert not saved.json()["models"]["planner"]["key_set"]
-    chat = {"message": "hi", "bridge": False}
-    assert client.post("/api/chat", json=chat).status_code == 400
+    chat = {"message": "hi"}
+    assert post_chat(client, json=chat).status_code == 400
     assert recorder.sent == []
     save(client, role=scope)
     recorder.model.turns.append(text_turn("ready"))
-    reply = client.post("/api/chat", json=chat)
+    reply = post_chat(client, json=chat)
     assert reply.status_code == 200 and "event: error" not in reply.text
     assert [(r["url"], r["authorization"]) for r in recorder.sent] == [
         (GROUP["base_url"] + "/chat/completions", "Bearer " + FILE_KEY)]
@@ -101,7 +102,7 @@ def test_unbound_env_key_cannot_be_sent_as_the_model_name(env, make_client, reco
     client = make_client()
     saved = save(client)
     assert ENV_KEY not in saved.text + client.get("/config.json").text
-    assert client.post("/api/chat", json={"message": "hi", "bridge": False}).status_code == 400
+    assert post_chat(client, json={"message": "hi"}).status_code == 400
     assert recorder.sent == []
 
 
@@ -125,7 +126,7 @@ def test_provider_key_echo_drops_entire_sse_error_body(client, monkeypatch, echo
     original = httpx.AsyncClient
     transport = httpx.MockTransport(lambda _: httpx.Response(400, text=body))
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=transport, **kw))
-    response = client.post("/api/chat", json={"message": "hi", "bridge": False})
+    response = post_chat(client, json={"message": "hi"})
     assert response.status_code == 200 and "event: error" in response.text and "HTTP 400" in response.text
     assert "diagnostic-marker" not in response.text
 
@@ -143,7 +144,7 @@ def test_browser_key_switch(env, make_client, mode, switch, allowed):
     if allowed:
         assert asyncio.run(resolve("planner", GUEST)).api_key == GUEST_KEY
     else:
-        r = client.post("/api/chat", json={"message": "hi", "bridge": False}, headers=GUEST)
+        r = post_chat(client, json={"message": "hi"}, headers=GUEST)
         assert r.status_code == 400 and "ALLOW_BROWSER_KEYS" in r.text and GUEST_KEY not in r.text
         assert client.get("/health", headers=GUEST).status_code == 400
 
@@ -156,12 +157,12 @@ def test_precedence_and_live_rotation(env, make_client):
     assert target() == (GUEST["x-llm-base-url"], "guest-model", GUEST_KEY)
     save(client)
     assert target() == (GROUP["base_url"], "file-model", FILE_KEY)
-    save(client, role="analyst", model="small", api_key="fake-analyst-9876")
-    assert target("analyst") == (GROUP["base_url"], "small", "fake-analyst-9876")
+    save(client, role="looker", model="small", api_key="fake-looker-9876")
+    assert target("looker") == (GROUP["base_url"], "small", "fake-looker-9876")
     save(client, api_key="fake-rotated-1111")
     assert target()[2] == "fake-rotated-1111"
-    assert client.delete(URL + "?role=analyst", headers=ADMIN).status_code == 200
-    assert target("analyst") == target()
+    assert client.delete(URL + "?role=looker", headers=ADMIN).status_code == 200
+    assert target("looker") == target()
     for k, v in {"LLM_BASE_URL": "https://env.example/v1", "LLM_MODEL": "env-model", "LLM_API_KEY": ENV_KEY}.items():
         env.setenv(k, v)
     client = make_client()
@@ -186,7 +187,7 @@ def test_no_key_in_answers_events_errors_logs_usage_or_schema(client, monkeypatc
     original = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handler), **kw))
     for _ in range(2):
-        chat = client.post("/api/chat", json={"message": "hi", "bridge": False})
+        chat = post_chat(client, json={"message": "hi"})
         assert chat.status_code == 200 and "event: error" in chat.text
         responses.append(chat)
     assert not replies and "HTTP 401" in responses[-1].text
@@ -203,7 +204,7 @@ def test_no_key_in_answers_events_errors_logs_usage_or_schema(client, monkeypatc
 
 
 def test_concurrent_updates_and_permissions(client, tmp_path):
-    roles = ["shared", "planner", "analyst", "supervisor"]
+    roles = ["shared", "planner", "looker"]
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(lambda role: save(client, role=role, model=role), roles * 5))
     path = tmp_path / "web-home" / "secrets.json"
@@ -247,7 +248,7 @@ def test_bad_store_safe_at_startup(env, make_client, recorder, tmp_path, caplog,
     assert detail.status_code == 503
     assert client.get(URL + "?status_only=true").json() == {"configured": env_model}
     recorder.model.turns.append(text_turn("ready"))
-    chat = client.post("/api/chat", json={"message": "hi", "bridge": False}, headers={} if env_model else GUEST)
+    chat = post_chat(client, json={"message": "hi"}, headers={} if env_model else GUEST)
     assert chat.status_code == 200 and "event: error" not in chat.text
     assert [r["authorization"] for r in recorder.sent] == ["Bearer " + (ENV_KEY if env_model else GUEST_KEY)]
     assert FILE_KEY not in detail.text + config.text + chat.text + caplog.text
@@ -297,14 +298,14 @@ def test_settings_overlay_preserves_yaml_and_provider_options(env, make_client, 
     before = path.read_bytes()
     env.setenv("W5A_FAKE_SMALL_KEY", ENV_KEY)
     client = make_client()
-    save(client, role="analyst", base_url="https://small.example/v1", model="small-model")
-    target = asyncio.run(resolve("analyst", GUEST))
-    assert target.api_key == ENV_KEY and target.options == {"max_tokens": 512, "temperature": 0.0}
-    save(client, role="analyst")
-    target = asyncio.run(resolve("analyst", GUEST))
-    assert target.api_key == FILE_KEY and target.options == {}
+    save(client, role="looker", base_url="https://small.example/v1", model="small-model")
+    target = asyncio.run(resolve("looker", GUEST))
+    assert target.api_key == ENV_KEY and target.options == {"max_tokens": 512, "temperature": 0.0, "title": "revit-bridge-web"}
+    save(client, role="looker")
+    target = asyncio.run(resolve("looker", GUEST))
+    assert target.api_key == FILE_KEY and target.options == {"title": "revit-bridge-web"}
     client.delete(URL, headers=ADMIN)
-    assert asyncio.run(resolve("analyst", {})).api_key == ENV_KEY
+    assert asyncio.run(resolve("looker", {})).api_key == ENV_KEY
     assert path.read_bytes() == before
 
 
@@ -315,7 +316,7 @@ def test_legacy_environment_credential_in_public_fields(env, make_client, caplog
     client = make_client()
     detail = client.get(URL, headers=ADMIN)
     assert detail.json()["models"]["planner"]["base_url"] == "https://env.example/v1"
-    refused = client.post("/api/chat", json={"message": "hi", "bridge": False})
+    refused = post_chat(client, json={"message": "hi"})
     assert refused.status_code == 400
     for value in (detail.text, refused.text, client.get("/config.json").text, caplog.text):
         assert ENV_KEY not in value and "fake-password" not in value

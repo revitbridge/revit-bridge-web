@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { apiFetch, BridgeApiError } from '../../api/client'
-import { getConfig, ROLES, selectorRoles } from '../../config'
+import { getConfig, ROLES } from '../../config'
 import { roleLabel } from '../../utils/strings'
 import { canUseBrowserModel, useSessionStore } from '../../store'
 import { browserLanguage } from '../../utils/language'
@@ -9,7 +9,7 @@ import DiscoverModelField from './DiscoverModelField'
 import { applyModelDetails, endpoint, subscribeModelDetails, type LibraryModel, type ModelDetails as Details, type Scope } from '../connect/modelLibrary'
 
 const labels = {
-  en: { shared: 'All roles', planner: 'Planner', analyst: 'Analyst', supervisor: 'Supervisor',
+  en: { shared: 'All roles', planner: 'Planner', looker: 'Looker',
     optimizer: 'Optimizer', library: 'Model library', name: 'Entry name', api: 'API', images: 'Can read images',
     file: 'models file', savedSource: 'saved', shadowed: 'shadowed', edit: 'Edit', remove: 'Delete', confirmRemove: 'Delete?',
     add: 'Add entry', update: 'Save entry', cancel: 'Cancel', advanced: 'Advanced: one saved group per role',
@@ -23,7 +23,7 @@ const labels = {
     reset: 'Clear model settings', error: 'Could not load or save model settings. Check the endpoint and settings directory.',
     storeError: 'Could not read saved model settings. Check secrets.json and its permissions.',
     connected: 'The host model is configured.', unconfigured: 'Ask an administrator to configure a model.' },
-  zh: { shared: '所有角色', planner: '规划员', analyst: '分析员', supervisor: '监督员',
+  zh: { shared: '所有角色', planner: '规划员', looker: '视觉模型',
     optimizer: '优化员', library: '模型库', name: '条目名称', api: '接口类型', images: '可读取图像',
     file: '模型文件', savedSource: '已保存', shadowed: '已被同名文件条目覆盖', edit: '编辑', remove: '删除', confirmRemove: '确认删除？',
     add: '添加条目', update: '保存条目', cancel: '取消', advanced: '高级：为每个角色单独保存一组设置',
@@ -203,7 +203,7 @@ function ServerModels({ token }: { token: string }) {
   if (!details) return <p className={error ? "notice" : "skeleton status-line"} role="status">{error || t.loading}</p>
   return <>
     <h3>{t.effective}</h3>
-    <ul className="model-profiles">{selectorRoles(getConfig().features.harness).map(role => {
+    <ul className="model-profiles">{ROLES.map(role => {
       const model = details.models[role]
       return model && <li key={role}><strong>{roleLabel(role, true)}</strong>
         <span>{model.model || '—'} · {model.base_url || '—'}</span>

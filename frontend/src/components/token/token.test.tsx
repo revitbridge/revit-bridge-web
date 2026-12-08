@@ -148,6 +148,16 @@ describe('the token flow', () => {
 })
 
 describe('the Token page', () => {
+  it('localizes historical role names in saved usage rows', async () => {
+    vi.stubGlobal('navigator', { languages: ['zh'] })
+    const roles = ['analyst', 'supervisor', 'reviewer', 'scout']
+    const by_role = roles.map(role => ({ ...runB.by_role![0], role }))
+    const flow = createTokenFlow({ runs: async () => [{ ...older, by_role }] })
+    await flow.load()
+    const html = view(flow)
+    for (const label of ['分析员', '监督员', '审稿员', '侦察员']) expect(html).toContain(label)
+  })
+
   it('lists the runs with their roles and compares the two picked', async () => {
     const flow = createTokenFlow({ runs: async () => [runA, runB, older] })
     await flow.load()

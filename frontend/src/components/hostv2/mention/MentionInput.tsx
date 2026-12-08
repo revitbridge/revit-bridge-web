@@ -23,12 +23,10 @@ export interface MentionInputProps {
   fetchPreview?: FetchPreview
   disabled?: boolean
   placeholder?: string
-  // Tags with one of these kind + id pairs are shown as no longer available.
-  invalid?: Mention[]
 }
 
 export function MentionInput({ value, mentions, onChange, onSubmit, fetchCandidates, fetchPreview,
-  disabled = false, placeholder, invalid = [] }: MentionInputProps) {
+  disabled = false, placeholder }: MentionInputProps) {
   const [controller] = useState(() => new MentionController(value, mentions,
     { onChange, onSubmit, fetchCandidates }, disabled))
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
@@ -55,9 +53,7 @@ export function MentionInput({ value, mentions, onChange, onSubmit, fetchCandida
   const spans = state.spans
   const highlighted = spans.flatMap((span, index) => {
     const prefix = state.text.slice(index === 0 ? 0 : spans[index - 1].end, span.start)
-    const isInvalid = invalid.some(item => item.kind === span.mention.kind && item.id === span.mention.id)
-    return [prefix, <span key={span.index} className={`mention-tag${isInvalid ? ' is-invalid' : ''}`}
-      title={isInvalid ? uiText("This model item is no longer available.") : undefined}>
+    return [prefix, <span key={span.index} className="mention-tag">
       {state.text.slice(span.start, span.end)}
     </span>]
   })
@@ -67,8 +63,6 @@ export function MentionInput({ value, mentions, onChange, onSubmit, fetchCandida
   const hasActive = state.menu?.mode === 'kinds' ? kinds.length > 0
     : items[state.active] && controller.selectable(items[state.active])
 
-  // The note speaks of the tags in the text only: a pick found gone earlier and not here says nothing.
-  const invalidHere = spans.some(span => invalid.some(item => item.kind === span.mention.kind && item.id === span.mention.id))
   const dropsUnrepresentable = state.dropped.some(mention => hasLineBreak(mention.name))
   const dropsMissing = state.dropped.some(mention => !hasLineBreak(mention.name))
 
@@ -112,7 +106,6 @@ export function MentionInput({ value, mentions, onChange, onSubmit, fetchCandida
       </div>
       <div className="mention-hint" id={`${id}-hint`}>
         {uiText("Enter to send. Shift+Enter for a new line. Type @ to select a model item.")}
-        {invalidHere && <span className="mention-invalid-note">{uiText(" Some model items are unavailable. Remove or replace the marked tags.")}</span>}
         {dropsUnrepresentable && <span className="mention-invalid-note">{uiText(" Names with line breaks cannot be represented as tags. Remove or rename those model items.")}</span>}
         {dropsMissing && <span className="mention-invalid-note">{uiText(" Some selected model items were not found in the text and were removed.")}</span>}
       </div>

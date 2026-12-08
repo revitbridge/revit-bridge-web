@@ -15,6 +15,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from revit_harness.embed import ApiError as HarnessError
+
 from backend.language import prefers_chinese
 
 BRIDGE_PREFIX = "/api/v1/bridge"
@@ -81,7 +83,9 @@ def device_store_responses(*statuses: int) -> dict:
     return declared
 
 
-_SELECTION_MESSAGES = {
+_MESSAGES = {
+    "view_changed": ("The captured view could not be read. Capture the view again.", "无法读取已捕获的视图. 请重新捕获视图."),
+    "sessions_full": ("The host is busy. Try again shortly.", "主机繁忙, 请稍后重试."),
     "selection_changed": ("The Revit selection changed. Check it and send again.", "Revit 中的选择已变化，请核对后重新发送。"),
     "selection_too_large": ("Narrow the selection or remove it from this message.", "请缩小选择范围或从消息中移除当前选择。"),
     "selection_busy": ("Selection is paused during a conversation or watch.", "对话或观察期间已暂停读取选择。"),
@@ -91,16 +95,8 @@ _SELECTION_MESSAGES = {
 }
 
 
-class ApiError(Exception):
-    """Raise anywhere under a route; the handler turns it into the JSON response."""
-
-    def __init__(self, status: int, error: str, message: str | None = None, **extra):
-        super().__init__(message or error)
-        self.status = status
-        self.payload: dict = {"error": error}
-        if message is not None:
-            self.payload["message"] = message
-        self.payload.update(extra)
+class ApiError(HarnessError):
+    """Bridge error rendered as a JSON response by this host."""
 
 
 def device_store_unavailable() -> ApiError:
@@ -114,9 +110,9 @@ def revit_unreachable(exc: BaseException | None = None, **extra) -> ApiError:
 
 
 def install(app: FastAPI) -> None:
-    @app.exception_handler(ApiError)
-    async def _api_error(request: Request, exc: ApiError) -> JSONResponse:
-        message = _SELECTION_MESSAGES.get(exc.payload["error"])
+    @app.exception_handler(HarnessError)
+    async def _api_error(request: Request, exc: HarnessError) -> JSONResponse:
+        message = _MESSAGES.get(exc.payload["error"])
         language = request.headers.get("accept-language")
         if language and message:
             payload = {**exc.payload, "message": message[1 if prefers_chinese(language) else 0]}
@@ -128,15 +124,8 @@ def install(app: FastAPI) -> None:
     async def _invalid_args(request: Request, exc: RequestValidationError) -> JSONResponse:
         """A body or query that does not fit a bridge route: the MCP tools call it
         invalid_args. Every other route keeps FastAPI's ``{detail: [...]}``."""
-        if request.url.path == "/api/chat" and isinstance(exc.body, dict) and (
-                "capture" in exc.body or "hidden_captures" in exc.body or "sketch" in exc.body):
+        if request.url.path == "/api/chat" or request.url.path.startswith("/api/chat/"):
             return JSONResponse(status_code=422, content={"error": "invalid_args"})
-        if request.url.path == "/api/chat":
-            for error in exc.errors():
-                if error["type"] == "string_unicode" and tuple(error["loc"]) == ("body", "message"):
-                    # The default 422 echoes the rejected string, which cannot be encoded as UTF-8.
-                    detail = {k: error[k] for k in ("type", "loc", "msg")}
-                    return JSONResponse(status_code=422, content={"detail": [detail]})
         if request.url.path == "/api/v1/settings/models" or request.url.path.startswith("/api/v1/settings/models/"):
             from backend.config import get_settings
             settings = get_settings()

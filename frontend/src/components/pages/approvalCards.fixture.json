@@ -1,0 +1,179 @@
+{
+  "wall": {
+    "en": {
+      "spec": {
+        "spec_version": 1,
+        "task": "Create a wall",
+        "action": { "kind": "run_tool", "tool": "create_wall", "code": null, "code_parameters": null },
+        "parameters": [
+          { "name": "level_name", "value": "Café\u00a0北 👩\u200d🔧", "display": "\"Café\\u00a0北 👩\\u200d🔧\" (from \"café\\u2028北\\s{2}👩\\u200d🔧\")", "unit": null, "source": "tool", "evidence": "result:read_df3adf44e9b441b1ba6892f2637c93b0#items.0.name" },
+          { "name": "start_x", "value": 250, "display": "250 mm (matches your sketch, chosen by the model)", "unit": "mm", "source": "preference", "evidence": "preference:sketch_match" },
+          { "name": "start_y", "value": 500, "display": "500 mm (matches your sketch, chosen by the model)", "unit": "mm", "source": "preference", "evidence": "preference:sketch_match" },
+          { "name": "end_x", "value": 5250, "display": "5250 mm (chosen by the model)", "unit": "mm", "source": "preference", "evidence": "preference:model_choice" },
+          { "name": "end_y", "value": 1000, "display": "1000 mm (chosen by the model)", "unit": "mm", "source": "preference", "evidence": "preference:model_choice" },
+          { "name": "height", "value": 3000, "display": "3000 mm (from your request)", "unit": "mm", "source": "designer", "evidence": "literal:3000 mm" },
+          { "name": "top_offset", "value": 0, "display": "", "unit": "mm", "source": "default", "evidence": "default:create_wall" },
+          { "name": "base_offset", "value": 0, "display": "", "unit": "mm", "source": "default", "evidence": "default:create_wall" },
+          { "name": "structural", "value": false, "display": "", "unit": null, "source": "default", "evidence": "default:create_wall" },
+          { "name": "location_line", "value": "WallCenterline", "display": "", "unit": null, "source": "default", "evidence": "default:create_wall" }
+        ],
+        "interpretations": [],
+        "steps": [],
+        "snapshot_fingerprint": "fixture",
+        "workflow": null,
+        "language": "en",
+        "omitted_defaults": { "type_name": "", "top_level_name": "" },
+        "card_hint": ""
+      },
+      "errors": [],
+      "reconcile": {
+        "conflicts": [],
+        "questions": [],
+        "interpretations_required": [],
+        "ready": true
+      },
+      "card": "Task: Create a wall\nTool: create_wall (run_tool)\nParameters:\n  level_name    = \"Café\\u00a0北 👩\\u200d🔧\" (from \"café\\u2028北\\s{2}👩\\u200d🔧\") source: tool (result:read_df3adf44e9b441b1ba6892f2637c93b0#items.0.name)\n  start_x       = 250 mm (matches your sketch, chosen by the model) source: preference (preference:sketch_match)\n  start_y       = 500 mm (matches your sketch, chosen by the model) source: preference (preference:sketch_match)\n  end_x         = 5250 mm (chosen by the model) source: preference (preference:model_choice)\n  end_y         = 1000 mm (chosen by the model) source: preference (preference:model_choice)\n  height        = 3000 mm (from your request)  source: designer (literal:3000 mm)\n  top_offset    = 0 mm                         source: default (default:create_wall)\n  base_offset   = 0 mm                         source: default (default:create_wall)\n  structural    = false                        source: default (default:create_wall)\n  location_line = \"WallCenterline\"             source: default (default:create_wall)\nPack defaults: top_offset=0, base_offset=0, structural=false, location_line=\"WallCenterline\", type_name=\"\", top_level_name=\"\"",
+      "card_id": "cc6a1ff126acb6713765e571b21a4eaeb8e6a77c655277cb3cca3565451c59ad"
+    },
+    "zh": {
+      "spec": {
+        "spec_version": 1,
+        "task": "创建墙",
+        "action": { "kind": "run_tool", "tool": "create_wall", "code": null, "code_parameters": null },
+        "parameters": [
+          { "name": "level_name", "value": "Café\u00a0北 👩\u200d🔧", "display": "\"Café\\u00a0北 👩\\u200d🔧\" (from \"café\\u2028北\\s{2}👩\\u200d🔧\")", "unit": null, "source": "tool", "evidence": "result:read_df3adf44e9b441b1ba6892f2637c93b0#items.0.name" },
+          { "name": "start_x", "value": 250, "display": "250 mm (与你的草图一致\uff0c由模型选择)", "unit": "mm", "source": "preference", "evidence": "preference:sketch_match" },
+          { "name": "start_y", "value": 500, "display": "500 mm (与你的草图一致\uff0c由模型选择)", "unit": "mm", "source": "preference", "evidence": "preference:sketch_match" },
+          { "name": "end_x", "value": 5250, "display": "5250 mm (模型选择)", "unit": "mm", "source": "preference", "evidence": "preference:model_choice" },
+          { "name": "end_y", "value": 1000, "display": "1000 mm (模型选择)", "unit": "mm", "source": "preference", "evidence": "preference:model_choice" },
+          { "name": "height", "value": 3000, "display": "3000 mm (来自你的请求)", "unit": "mm", "source": "designer", "evidence": "literal:3000 mm" },
+          { "name": "top_offset", "value": 0, "display": "", "unit": "mm", "source": "default", "evidence": "default:create_wall" },
+          { "name": "base_offset", "value": 0, "display": "", "unit": "mm", "source": "default", "evidence": "default:create_wall" },
+          { "name": "structural", "value": false, "display": "", "unit": null, "source": "default", "evidence": "default:create_wall" },
+          { "name": "location_line", "value": "WallCenterline", "display": "", "unit": null, "source": "default", "evidence": "default:create_wall" }
+        ],
+        "interpretations": [],
+        "steps": [],
+        "snapshot_fingerprint": "fixture",
+        "workflow": null,
+        "language": "zh",
+        "omitted_defaults": { "type_name": "", "top_level_name": "" },
+        "card_hint": ""
+      },
+      "errors": [],
+      "reconcile": {
+        "conflicts": [],
+        "questions": [],
+        "interpretations_required": [],
+        "ready": true
+      },
+      "card": "Task: 创建墙\nTool: create_wall (run_tool)\nParameters:\n  level_name    = \"Café\\u00a0北 👩\\u200d🔧\" (from \"café\\u2028北\\s{2}👩\\u200d🔧\") source: tool (result:read_df3adf44e9b441b1ba6892f2637c93b0#items.0.name)\n  start_x       = 250 mm (与你的草图一致\uff0c由模型选择)       source: preference (preference:sketch_match)\n  start_y       = 500 mm (与你的草图一致\uff0c由模型选择)       source: preference (preference:sketch_match)\n  end_x         = 5250 mm (模型选择)               source: preference (preference:model_choice)\n  end_y         = 1000 mm (模型选择)               source: preference (preference:model_choice)\n  height        = 3000 mm (来自你的请求)             source: designer (literal:3000 mm)\n  top_offset    = 0 mm                         source: default (default:create_wall)\n  base_offset   = 0 mm                         source: default (default:create_wall)\n  structural    = false                        source: default (default:create_wall)\n  location_line = \"WallCenterline\"             source: default (default:create_wall)\n工具默认值: top_offset=0, base_offset=0, structural=false, location_line=\"WallCenterline\", type_name=\"\", top_level_name=\"\"",
+      "card_id": "54c8f71deca8e8b22f5261c8656b2368e9f5805f3d595e7d2ce29665462889c8"
+    }
+  },
+  "selection": {
+    "en": {
+      "spec": {
+        "spec_version": 1,
+        "task": "Zoom to selection",
+        "action": { "kind": "run_tool", "tool": "zoom_to_elements", "code": null, "code_parameters": null },
+        "parameters": [
+          { "name": "element_ids", "value": "100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120", "display": "100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119 (+1 more; 21 from the current selection)", "unit": null, "source": "tool", "evidence": "tool:current_selection" }
+        ],
+        "interpretations": [],
+        "steps": [],
+        "snapshot_fingerprint": "fixture",
+        "workflow": null,
+        "language": "en",
+        "omitted_defaults": {},
+        "card_hint": "",
+        "selection": {
+          "document_id": "doc",
+          "element_ids": [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120],
+          "set_by": { "tool": "select_in_box", "count": 21 }
+        }
+      },
+      "errors": [],
+      "reconcile": {
+        "conflicts": [],
+        "questions": [],
+        "interpretations_required": [],
+        "ready": true
+      },
+      "selection_target": true,
+      "selection_count": 21,
+      "card": "Task: Zoom to selection\nTool: zoom_to_elements (run_tool)\nParameters:\n  element_ids = 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119 (+1 more; 21 from the current selection) source: tool (tool:current_selection)\nSelected elements: 21\nMatches the selection the assistant set with select_in_box in this conversation",
+      "card_id": "4ac268f939613ad163e0bcba40a6f386ffa166c73c0a3d79d4f333ccebf64c38"
+    },
+    "zh": {
+      "spec": {
+        "spec_version": 1,
+        "task": "缩放到当前选择",
+        "action": { "kind": "run_tool", "tool": "zoom_to_elements", "code": null, "code_parameters": null },
+        "parameters": [
+          { "name": "element_ids", "value": "100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120", "display": "100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119 (另有 1 个; 当前共选择 21 个)", "unit": null, "source": "tool", "evidence": "tool:current_selection" }
+        ],
+        "interpretations": [],
+        "steps": [],
+        "snapshot_fingerprint": "fixture",
+        "workflow": null,
+        "language": "zh",
+        "omitted_defaults": {},
+        "card_hint": "",
+        "selection": {
+          "document_id": "doc",
+          "element_ids": [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120],
+          "set_by": { "tool": "select_in_box", "count": 21 }
+        }
+      },
+      "errors": [],
+      "reconcile": {
+        "conflicts": [],
+        "questions": [],
+        "interpretations_required": [],
+        "ready": true
+      },
+      "selection_target": true,
+      "selection_count": 21,
+      "card": "Task: 缩放到当前选择\nTool: zoom_to_elements (run_tool)\nParameters:\n  element_ids = 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119 (另有 1 个; 当前共选择 21 个) source: tool (tool:current_selection)\n已选构件数量: 21\n与助手在本次对话中使用 select_in_box 设置的选择一致",
+      "card_id": "863658be146dc11dc397de5680abba3b9c3be42f18495bb21ff341e118e9050f"
+    }
+  },
+  "selectionWithSteps": {
+    "spec": {
+      "spec_version": 1,
+      "task": "Zoom to selection",
+      "action": { "kind": "run_tool", "tool": "zoom_to_elements", "code": null, "code_parameters": null },
+      "parameters": [
+        { "name": "element_ids", "value": "100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120", "display": "100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119 (+1 more; 21 from the current selection)", "unit": null, "source": "tool", "evidence": "tool:current_selection" }
+      ],
+      "interpretations": [
+        { "param": null, "text": "Use the current view.", "confirmed": true }
+      ],
+      "steps": [
+        "Locate the elements",
+        "Zoom to fit"
+      ],
+      "snapshot_fingerprint": "fixture",
+      "workflow": null,
+      "language": "en",
+      "omitted_defaults": {},
+      "card_hint": "",
+      "selection": {
+        "document_id": "doc",
+        "element_ids": [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120]
+      }
+    },
+    "errors": [],
+    "reconcile": {
+      "conflicts": [],
+      "questions": [],
+      "interpretations_required": [],
+      "ready": true
+    },
+    "selection_target": true,
+    "selection_count": 21,
+    "card": "Task: Zoom to selection\nTool: zoom_to_elements (run_tool)\nParameters:\n  element_ids = 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119 (+1 more; 21 from the current selection) source: tool (tool:current_selection)\nInterpretations:\n  [x] Use the current view.\nSteps: 1 Locate the elements  2 Zoom to fit\nSelected elements: 21",
+    "card_id": "f47541cefa80ffb81adaeaa8eb8f0b1e0bd66eb015c3c93459d0c07edd8a7df2"
+  }
+}

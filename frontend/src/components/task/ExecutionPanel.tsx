@@ -2,44 +2,9 @@
    one value changed after confirmation is confirmation_invalid. */
 
 import { uiText } from '../../utils/strings'
-import { useState } from 'react'
 import type { ExecutionResult } from '../../types/api'
 import ExecResult from '../shared/ExecResult'
-import { isGateRefusal, isToolRefusal, paramsOf, type Confirmation, type Tamper } from './flow'
-import { showValue } from './format'
-
-export function TamperDemo({ confirmation, running, onTamper }: { confirmation: Confirmation; running: boolean; onTamper: (t: Tamper) => Promise<ExecutionResult | null> }) {
-  const params = paramsOf(confirmation.spec)
-  const names = Object.keys(params)
-  const [param, setParam] = useState(names[0] ?? '')   // keyed by the token: a new confirmation resets the demo
-  const [value, setValue] = useState(names[0] ? showValue(params[names[0]]) : '')
-
-  const [result, setResult] = useState<ExecutionResult | null>(null)
-  const [pending, setPending] = useState(false)
-  const pick = (name: string) => { setParam(name); setValue(showValue(params[name])) }
-  const unchanged = showValue(params[param]) === value
-
-  return (
-    <details className="spec-details tamper">
-      <summary className="label-text">{uiText("Tamper demo: change one thing, run under the same token")}</summary>
-      {names.length === 0
-        ? <p className="section-copy small">{uiText("This pack has no parameters to edit.")}</p>
-        : <div className="tamper-row">
-            <select className="input-field" value={param} onChange={e => pick(e.target.value)} style={{ maxWidth: 200 }}>
-              {names.map(n => <option key={n} value={n}>{n}</option>)}
-            </select>
-            <input className="input-field" value={value} onChange={e => setValue(e.target.value)} style={{ maxWidth: 240 }} aria-label={uiText("Edited value")} />
-            <button className="btn-secondary" onClick={async () => {
-              setPending(true)
-              try { setResult(await onTamper({ param, value })) }
-              finally { setPending(false) }
-            }} disabled={pending || running || unchanged}>{uiText("Run edited")}</button>
-          </div>}
-      {result && <ExecutionView execution={result} />}
-      <p className="section-copy small">{uiText("This demo submits the edited value with the token from the completed run. The gate checks whether that token has already been used before comparing values.")}</p>
-    </details>
-  )
-}
+import { isGateRefusal, isToolRefusal } from './flow'
 
 export function ExecutionView({ execution }: { execution: ExecutionResult }) {
   const validation = execution.validation ?? null

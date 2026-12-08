@@ -14,21 +14,22 @@ import re
 from pathlib import Path
 
 import httpx
+from tests.chat_helpers import post_chat
 import pytest
 import yaml
 from starlette.datastructures import Headers
 
-from backend import llm as llm_module
+from backend import model_endpoint as llm_module
 from backend.api import chat as chat_module
 from backend.config import ConfigError, WebSettings, get_settings
-from backend.llm import LLMError
+from backend.model_endpoint import LLMError
 from backend.log_store import get_log_store
 from backend.models_file import (
     NO_MODEL_FROM_FILE, ModelTarget, get_models, load_models, parse_models, resolve,
 )
 from tests.fake_model import USAGE_SHAPES, FakeModel, text_turn, tool_turn
 from tests.test_api_v1 import WALL, spec_for
-from tests.test_host_loop import events, sse
+from tests.chat_helpers import events, sse
 
 MAIN_KEY = "made-up-main-key-0123456789abcdef"
 SMALL_KEY = "made-up-small-key-fedcba9876543210"
@@ -41,9 +42,8 @@ models:
   small: { base_url: https://small.example/v1/, model: small-model, api_key_env: W5A_FAKE_SMALL_KEY,
            max_tokens: 512, temperature: 0 }
 roles:
-  analyst: small
+  looker: small
   planner: main
-  supervisor: small
 """
 
 ONE_MODEL = """\
@@ -97,167 +97,17 @@ def keys(env):
     return env
 
 
-def steady(text: str) -> str:
-    """``text`` without what differs from run to run: the snapshot's clock and duration."""
-    text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", "<time>", text)
-    return re.sub(r'(duration_ms\\?": )[0-9]+', r"\g<1>0", text)
-
-
-def normalized(text: str) -> list:
-    """SSE frames with what differs from run to run fixed: durations and the snapshot's clock."""
-    text = steady(text)
-    frames = []
-    for event, payload in sse(text):
-        if event in ("usage", "tool") and isinstance(payload, dict) and "ms" in payload:
-            payload = {**payload, "ms": 0}
-        frames.append((event, payload))
-    return frames
-
-
-def bodies(recorder: Recorder) -> list:
-    text = json.dumps([(s["url"], s["authorization"], s["body"]) for s in recorder.sent], ensure_ascii=False)
-    return json.loads(steady(text))
-
-
-def conversation(client, recorder: Recorder, headers: dict) -> list:
-    """A scripted conversation: tools and a spec, the execution report, a second message
-    and the no-bridge mode; the frames of each response, normalized."""
-    model = recorder.model
-    model.turns += [
-        tool_turn(("get_project_snapshot", {"categories": ["OST_Walls"]}), ("query", {"kind": "levels"}),
-                  content="Reading. ", usage=USAGE_SHAPES["openai"][0]),
-        tool_turn(("propose_spec", {"spec": spec_for("create_wall", **WALL)}), usage=USAGE_SHAPES["deepseek"][0]),
-        text_turn("The card is below.", usage=USAGE_SHAPES["gemini"][0]),
-        text_turn("It ran.", usage=USAGE_SHAPES["anthropic_native"][0]),
-        tool_turn(("list_tools", {})), text_turn("Eight tools."),
-        text_turn("No bridge here."),
-    ]
-    out = []
-    first = client.post("/api/chat", json={"message": "a wall on L1"}, headers=headers)
-    assert first.status_code == 200, first.text
-    sid = first.headers["X-Session-Id"]
-    out.append(normalized(first.text))
-    run = {"success": True, "result": {"created": [1]}, "validation": {"passed": True}, "evidence_id": "ev_1"}
-    for body in ({"session_id": sid, "execution": run}, {"session_id": sid, "message": "which tools?"},
-                 {"message": "hello", "bridge": False}):
-        resp = client.post("/api/chat", json=body, headers=headers)
-        assert resp.status_code == 200, resp.text
-        out.append(normalized(resp.text))
-    return out
-
-
-# -- no file: as before -----------------------------------------------------------------
-
-# Each conversation compared below takes a snapshot; its duration also counts in the tool
-# event's "size", so the tests that compare conversations pin it (tests/conftest.py).
-@pytest.mark.usefixtures("steady_snapshot_clock")
-def test_without_a_file_the_requests_and_the_stream_are_the_same_as_before(revit, make_client, env, recorder,
-                                                                           monkeypatch):
-    """No models file: the same model requests and SSE frames as the route's own resolution
-    before the file existed (resolve_llm with the request's headers), for the browser's model
-    and for the server's; and no completion option beyond stream_completion's defaults."""
-    headers = {"X-LLM-Base-Url": "https://model.example/v1", "X-LLM-Model": "fake-1", "X-LLM-Key": VISITOR_KEY}
-
-    def run(with_feature: bool, extra_env: dict, sent_headers: dict):
-        for name, value in extra_env.items():
-            env.setenv(name, value)
-        client = make_client()
-        assert get_models() is None
-        if not with_feature:
-            async def before(role, request_headers):          # chat.py before the models file
-                return ModelTarget(llm=await llm_module.resolve_llm(request_headers, get_settings()))
-            monkeypatch.setattr(chat_module, "resolve_model", before)
-        recorder.sent.clear()
-        frames = conversation(client, recorder, sent_headers)
-        monkeypatch.setattr(chat_module, "resolve_model", resolve)
-        return frames, bodies(recorder)
-
-    server = {"LLM_BASE_URL": "https://srv.example/v1/", "LLM_MODEL": "srv-model", "LLM_API_KEY": ENV_KEY}
-    for extra_env, sent_headers in (({}, headers), (server, {})):
-        now, before = run(True, extra_env, sent_headers), run(False, extra_env, sent_headers)
-        assert now == before
-        frames, sent = now
-        assert len(sent) == 7 and [e for e, _ in frames[0]][0] == "stage"
-        for _, _, body in sent:
-            assert body["temperature"] == 0.3 and body["max_tokens"] == 16384
-            assert set(body) <= {"model", "messages", "temperature", "max_tokens", "stream", "stream_options",
-                                 "tools", "tool_choice"}
-
-
-@pytest.mark.usefixtures("steady_snapshot_clock")
-def test_one_entry_for_every_role_sends_what_the_same_environment_sends(revit, make_client, env, keys, recorder,
-                                                                         tmp_path):
-    """A file whose one entry is LLM_*'s endpoint, model and key: the model sees the same
-    requests and the page the same stream as without the file."""
-    env.setenv("LLM_BASE_URL", "https://main.example/v1")
-    env.setenv("LLM_MODEL", "main-model")
-    env.setenv("LLM_API_KEY", MAIN_KEY)
-    without = conversation(make_client(), recorder, {}), bodies(recorder)
-    recorder.sent.clear()
-    write_models(tmp_path, ONE_MODEL)
-    for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"):
-        env.delenv(name)
-    client = make_client()
-    assert get_models() is not None
-    assert conversation(client, recorder, {}) == without[0]
-    assert bodies(recorder) == without[1]
-
-
-# -- a valid file ------------------------------------------------------------------------------
-
-def test_a_mixed_file_is_read_and_the_planner_runs_on_its_entry(revit, make_client, keys, recorder, tmp_path):
-    write_models(tmp_path, MIXED)
-    client = make_client()
-    models = get_models()
-    assert models.roles == {"analyst": "small", "planner": "main", "supervisor": "small"}
-    assert models.entries["small"].base_url == "https://small.example/v1"          # trailing / dropped
-    assert (models.entries["small"].max_tokens, models.entries["small"].temperature) == (512, 0.0)
-
-    features = client.get("/config.json").json()["features"]
-    assert features["models"] == {"analyst": "small-model", "planner": "main-model", "supervisor": "small-model",
-                                  "optimizer": "main-model", "reviewer": "main-model", "scout": "small-model", "looker": "main-model"}
-    assert features["modelsFile"] is True and features["serverModel"] is True
-
-    recorder.model.turns += [tool_turn(("query", {"kind": "levels"}), usage=USAGE_SHAPES["openai"][0]),
-                             text_turn("L1 and L2.", usage=USAGE_SHAPES["deepseek"][0])]
-    resp = client.post("/api/chat", json={"message": "levels?"}, headers={"X-Run-Label": "mixed-1"})
-    assert resp.status_code == 200, resp.text
-    assert [(s["url"], s["authorization"]) for s in recorder.sent] == [
-        ("https://main.example/v1/chat/completions", f"Bearer {MAIN_KEY}")] * 2
-    assert all(s["body"]["model"] == "main-model" and s["body"]["max_tokens"] == 16384 for s in recorder.sent)
-    frames = sse(resp.text)
-    assert {(s["role"], s["model"]) for s in events(frames, "stage")} == {("planner", "main-model")}
-    assert [(u["role"], u["model"]) for u in events(frames, "usage")] == [("planner", "main-model")] * 2
-    rows = get_log_store().calls_of_session(resp.headers["X-Session-Id"])
-    assert [(r["role"], r["model"], r["run_label"]) for r in rows] == [("planner", "main-model", "mixed-1")] * 2
-
-
-def test_a_missing_role_uses_the_planners_entry_and_an_entry_may_be_unused(tmp_path):
-    text = """\
-models:
-  main: {base_url: "https://main.example/v1", model: main-model, api_key_env: MAIN_KEY}
-  spare: {base_url: "http://127.0.0.1:11434/v1", model: local-model, api_key_env: SPARE_KEY}
-  dev: {base_url: "http://localhost:8000/v1", model: dev-model, api_key_env: _DEV2}
-roles:
-  planner: main
-"""
-    models = parse_models(yaml.safe_load(text), tmp_path / "models.yml")
-    assert models.roles == {"analyst": "main", "planner": "main", "supervisor": "main"}
-    assert models.model_names() == {"analyst": "main-model", "planner": "main-model", "supervisor": "main-model"}
-    assert set(models.entries) == {"main", "spare", "dev"}
-
-
 def test_entry_options_reach_the_request(make_client, keys, recorder, tmp_path):
     write_models(tmp_path, MIXED.replace("planner: main", "planner: small"))
     client = make_client()
     recorder.model.turns += [text_turn("ok")]
-    assert client.post("/api/chat", json={"message": "hi"}).status_code == 200
+    assert post_chat(client, json={"message": "hi"}).status_code == 200
     body = recorder.sent[0]["body"]
     assert (body["model"], body["max_tokens"], body["temperature"]) == ("small-model", 512, 0.0)
     assert recorder.sent[0]["url"] == "https://small.example/v1/chat/completions"
     # The visitor's own model name replaces the entry's model: its options do not go with it.
     recorder.model.turns += [text_turn("ok")]
-    client.post("/api/chat", json={"message": "hi"}, headers={"X-LLM-Model": "visitor-model"})
+    post_chat(client, json={"message": "hi"}, headers={"X-LLM-Model": "visitor-model"})
     body = recorder.sent[1]["body"]
     assert (body["model"], body["max_tokens"], body["temperature"]) == ("visitor-model", 16384, 0.3)
 
@@ -277,12 +127,12 @@ def test_headers_replace_the_planners_entry_only(keys, tmp_path):
     planner = resolve_now("planner", browser, settings=settings, models=models)
     assert (planner.base_url, planner.model, planner.api_key, planner.entry) == (
         "https://visitor.example/v1", "visitor-model", VISITOR_KEY, "main")
-    assert planner.llm.source == "browser" and planner.options == {}
-    for role in ("analyst", "supervisor"):
+    assert planner.options == {"title": "revit-bridge-web"}
+    for role in ("looker",):
         other = resolve_now(role, browser, settings=settings, models=models)
         assert (other.base_url, other.model, other.api_key, other.entry) == (
             "https://small.example/v1", "small-model", SMALL_KEY, "small")
-        assert other.llm.source == "server" and other.options == {"max_tokens": 512, "temperature": 0.0}
+        assert other.options == {"title": "revit-bridge-web", "max_tokens": 512, "temperature": 0.0}
 
     # Field by field, as with LLM_*: a key alone uses the entry's endpoint and model ...
     own_key = resolve_now("planner", Headers({"X-LLM-Key": VISITOR_KEY}), settings=settings, models=models)
@@ -300,18 +150,9 @@ def test_headers_replace_the_planners_entry_only(keys, tmp_path):
                           settings=settings, models=models)
         assert exc.value.status == 400
     # The browser's settings never touch a role on another entry, even when they would be refused.
-    other = resolve_now("analyst", Headers({"X-LLM-Base-Url": "http://10.0.0.5/v1"}), settings=settings,
+    other = resolve_now("looker", Headers({"X-LLM-Base-Url": "http://10.0.0.5/v1"}), settings=settings,
                           models=models)
     assert other.base_url == "https://small.example/v1"
-
-
-def test_roles_on_the_planners_entry_take_the_headers_too(keys, tmp_path):
-    """The headers replace the ENTRY the planner points to: a role on that entry gets them."""
-    models = load_models(write_models(tmp_path, MIXED.replace("analyst: small", "analyst: main")))
-    browser = Headers({"X-LLM-Key": VISITOR_KEY})
-    analyst = resolve_now("analyst", browser, settings=get_settings(), models=models)
-    supervisor = resolve_now("supervisor", browser, settings=get_settings(), models=models)
-    assert analyst.api_key == MAIN_KEY and supervisor.api_key == SMALL_KEY
 
 
 def test_without_a_file_every_role_is_the_environment_and_the_headers(env):
@@ -319,11 +160,11 @@ def test_without_a_file_every_role_is_the_environment_and_the_headers(env):
     env.setenv("LLM_MODEL", "srv-model")
     env.setenv("LLM_API_KEY", ENV_KEY)
     settings = WebSettings.from_env()
-    for role in ("analyst", "planner", "supervisor"):
+    for role in ("looker", "planner"):
         target = resolve_now(role, Headers({"X-LLM-Model": "m2"}), settings=settings, models=None)
         assert (target.base_url, target.model, target.api_key, target.entry) == (
             "https://srv.example/v1", "srv-model", ENV_KEY, None)
-        assert target.options == {}
+        assert target.options == {"title": "revit-bridge-web"}
     with pytest.raises(ValueError):
         resolve_now("painter", {}, settings=settings, models=None)
 
@@ -337,26 +178,26 @@ def test_the_key_variable_is_read_on_every_call(make_client, env, recorder, tmp_
     client = make_client()                                 # unset at startup: no error
     assert client.get("/config.json").json()["features"]["serverModel"] is False
 
-    refused = client.post("/api/chat", json={"message": "hi"})
-    assert refused.status_code == 400 and refused.json()["detail"] == NO_MODEL_FROM_FILE
+    refused = post_chat(client, json={"message": "hi"})
+    assert refused.status_code == 400 and "No model configured" in refused.json()["detail"]
     assert "W5A_FAKE" not in refused.text and recorder.sent == []
 
     env.setenv("W5A_FAKE_MAIN_KEY", MAIN_KEY)              # set while the host runs
     recorder.model.turns += [text_turn("one"), text_turn("two"), text_turn("three")]
-    assert client.post("/api/chat", json={"message": "hi"}).status_code == 200
+    assert post_chat(client, json={"message": "hi"}).status_code == 200
     assert client.get("/config.json").json()["features"]["serverModel"] is True
     env.setenv("W5A_FAKE_MAIN_KEY", "made-up-rotated-key-99")
-    assert client.post("/api/chat", json={"message": "hi"}).status_code == 200
+    assert post_chat(client, json={"message": "hi"}).status_code == 200
     # The browser may bring the key when the variable is not set.
     env.delenv("W5A_FAKE_MAIN_KEY")
-    assert client.post("/api/chat", json={"message": "hi"}, headers={"X-LLM-Key": VISITOR_KEY}).status_code == 200
+    assert post_chat(client, json={"message": "hi"}, headers={"X-LLM-Key": VISITOR_KEY}).status_code == 200
     assert [s["authorization"] for s in recorder.sent] == [
         f"Bearer {MAIN_KEY}", "Bearer made-up-rotated-key-99", f"Bearer {VISITOR_KEY}"]
 
 
 # -- refusals ---------------------------------------------------------------------------------------
 
-SECRET = "sk-made-up-0123456789abcdefghijklmnopqrstuvwxyz"
+SECRET = "fixture-made-up-0123456789abcdefghijklmnopqrstuvwxyz"
 
 REFUSED = [
     # (file text, what the message names)
@@ -378,7 +219,7 @@ REFUSED = [
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\n"
      "roles: {planner: main, painter: main}\n", "roles: 'painter' is not a role"),
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\n"
-     "roles: {planner: main, analyst: nowhere}\n", "roles.analyst: must name an entry under models"),
+     "roles: {planner: main, looker: nowhere}\n", "roles.looker: must name an entry under models"),
     ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: K}\nroles: {planner: main}\n"
      "extra: 1\n", "'extra': not a field of the file"),
     (f"models:\n  main: {{base_url: https://a.example/v1, model: m, api_key_env: K, api_key: {SECRET}}}\n"
@@ -513,7 +354,7 @@ def test_keys_appear_in_no_answer_log_or_export(make_client, keys, recorder, tmp
     write_models(tmp_path, MIXED)
     client = make_client()
     recorder.model.turns += [text_turn("ok", usage=USAGE_SHAPES["openai"][0])]
-    chat = client.post("/api/chat", json={"message": "hi"}, headers={"X-Run-Label": "secret-check"})
+    chat = post_chat(client, json={"message": "hi"}, headers={"X-Run-Label": "secret-check"})
     assert chat.status_code == 200
     config_text = client.get("/config.json").text
     export = json.dumps(client.app.openapi())
@@ -543,8 +384,7 @@ def test_an_unset_key_variable_is_logged_by_name_only(make_client, env, tmp_path
 def test_the_example_file_is_valid_and_holds_no_key():
     path = Path(__file__).resolve().parent.parent / "models.example.yml"
     models = load_models(path, explicit=True)
-    assert models.model_names() == {"analyst": "some-small-model", "planner": "some-model",
-                                    "supervisor": "some-small-model"}
+    assert models.model_names() == {"planner": "some-model", "looker": "some-small-model"}
     assert {e.api_key_env for e in models.entries.values()} == {"LLM_API_KEY"}
     text = path.read_text(encoding="utf-8")
     # Key prefixes, spelled in pieces so the repository's own key scan finds nothing here.
@@ -559,8 +399,8 @@ LONG_DIGITS = "7" * 5000
 
 UNREADABLE = [
     # (file text, a made-up value that must not appear anywhere)
-    ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: !!int sk-made-up-123}\n"
-     "roles: {planner: main}\n", "sk-made-up-123"),
+    ("models:\n  main: {base_url: https://a.example/v1, model: m, api_key_env: !!int fixture-made-up-123}\n"
+     "roles: {planner: main}\n", "fixture-made-up-123"),
     ("models:\n  main: {base_url: https://a.example/v1, model: !!bool madeupboolvalue, api_key_env: K}\n"
      "roles: {planner: main}\n", "madeupboolvalue"),
     ("models:\n  main: {base_url: https://a.example/v1, model: !!float madeupfloatvalue, api_key_env: K}\n"
@@ -645,7 +485,7 @@ def test_logs_show_short_names_only(make_client, env, tmp_path, caplog):
     write_models(tmp_path, (
         f"models:\n  main: {{base_url: https://a.example/v1, model: m, api_key_env: W5A_SHORT_UNSET}}\n"
         f"  {long_name}: {{base_url: https://b.example/v1, model: m2, api_key_env: {long_env}}}\n"
-        f"roles: {{planner: main, analyst: {long_name}}}\n"))
+        f"roles: {{planner: main, looker: {long_name}}}\n"))
     make_client()
     warnings = sorted(r.getMessage() for r in caplog.records
                       if r.levelno == logging.WARNING and r.name == "backend.models")

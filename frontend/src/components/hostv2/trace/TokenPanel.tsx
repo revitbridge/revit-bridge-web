@@ -4,7 +4,7 @@ import type { Role, UsageEvent } from '../../../types/hostv2'
 import { sumUsage, type UsageTotal } from './events'
 import './trace.css'
 
-const roles: Role[] = ['analyst', 'scout', 'looker', 'planner', 'reviewer', 'supervisor']
+const roles: Role[] = ['planner', 'looker']
 // A count the provider did not report is '-', as on the Token page - never 0.
 const format = (value: number | null) => value === null ? '-' : value.toLocaleString('en-US')
 const rate = (value: number | null) => value === null ? '-' : `${(value * 100).toFixed(1)}%`

@@ -90,14 +90,14 @@ summary { cursor: pointer; }
 .toolbar,.panel-head,.modal-head,.option-row,.tool-edit-actions,.tool-tag-row,.skill-meta,.pair-row,.pairing-code-row,.tamper-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
 .panel-head,.modal-head { justify-content: space-between; gap: var(--s3); }
 .panel-head h2,.context-section h3 { display: flex; align-items: center; gap: var(--s2); }
-.badge,.chip,.source-pill,.outcome,.readiness,.pill,.skill-badge,.token-chip,.chat-mention,.tool-tag-row span,.hostv2-workbench-badge,.task-plan small {
+.badge,.chip,.source-pill,.outcome,.readiness,.pill,.skill-badge,.token-chip,.chat-mention,.tool-tag-row span,.hostv2-workbench-badge {
   display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s1); max-width: 100%; border-radius: var(--radius-xs); background: var(--bg2); color: var(--mid);
   padding: 2px var(--s2); font-size: var(--xs); font-weight: 500; line-height: 1.6; vertical-align: middle; overflow-wrap: anywhere;
 }
-.info,.source-mention,.kind-pill,.task-plan [data-status=proposed] small { color: var(--accent); background: var(--tint); }
-.success,.is-ready,.outcome.ok,.task-plan [data-status=done] small { color: var(--success); background: var(--success-bg); }
+.info,.source-mention { color: var(--accent); background: var(--tint); }
+.success,.is-ready,.outcome.ok { color: var(--success); background: var(--success-bg); }
 .warning,.readiness.is-open,.outcome.refused { color: var(--warning); background: var(--warning-bg); }
-.badge.danger,.outcome.failed,.task-plan [data-status=failed] small { color: var(--danger); background: var(--danger-bg); }
+.badge.danger,.outcome.failed { color: var(--danger); background: var(--danger-bg); }
 .status-line,.notice,.execution-banner,.tool-warning-status,p[role=alert],.spec-errors { border-radius: var(--radius-sm); padding: var(--s2) var(--s3); background: var(--bg2); color: var(--mid); overflow-wrap: anywhere; }
 .execution-banner.ok { background: var(--success-bg); color: var(--success); }
 p[role=alert],.spec-errors,.spec-conflict,.text-danger,.execution-banner.failed,.execution-banner.validation-failed,.check-failed { color: var(--danger); }

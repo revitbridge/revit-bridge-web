@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import struct
 import zlib
 
 import pytest
 
 from backend import sketches
-from backend.session import get_session_store
-from tests.fake_model import text_turn
+from tests.fake_model import text_turn, tool_turn
 from tests.fake_revit import FakeRevit, model_handler
 from tests.test_api_v1 import B
-from tests.test_host_loop import HEADERS, events, model, sse  # noqa: F401 - the model fixture
-from tests.test_selection_capture import configure_vision
+from tests.chat_helpers import post_chat, HEADERS, events, model, sse  # noqa: F401 - the model fixture
 
 FEET = 304.8
 # The view shows x from -6000 to 10000 mm and y from -2000 to 6000 mm: 10 mm per pixel at 1600 x 800.
@@ -65,14 +64,14 @@ def plan_view(env):
             return FakeRevit.code_result(rid, state["frame"])
         if "return new { walls, grids, columns, framing, complete }" in code:
             if state.get("gone"):
-                return FakeRevit.code_result(rid, None, success=False,
-                                             error="The view of the sketch is no longer open; capture the view again.")
+                return FakeRevit.code_result(rid, None, success=False, error=state["gone"])
             assert params["parameters"] == ["fake-view", "fake-document", state.get("expected_level", "")]
             return FakeRevit.code_result(rid, {"walls": WALLS, "complete": True})
         return base(request)
 
     with FakeRevit(handler) as fake:
         env.setenv("REVIT_BRIDGE_PORT", str(fake.port))
+        state["requests"] = fake.requests
         yield state
 
 
@@ -117,7 +116,7 @@ def test_resolve_is_the_package_reply(plan_view, client):
             {"x": 0, "y": 5000, "snap": {"kind": "on_wall", "wall_id": 12}}]}]}
 
 
-def test_3d_capture_and_resolve_use_the_packages_levels(plan_view, client):
+def test_3d_capture_and_resolve_use_the_packages_levels(plan_view, client, caplog):
     plan_view.update(frame=TILTED, expected_level="Shelf")
     shot = capture(client)
     assert shot["kind"] == "axonometric" and shot["level"] is None
@@ -125,9 +124,13 @@ def test_3d_capture_and_resolve_use_the_packages_levels(plan_view, client):
     assert "frame" not in shot and "fake-view" not in json.dumps(shot)
     body = {"capture_id": shot["capture_id"], "strokes": [[[310, 88], [590, 70]]]}
     for extra in ({}, {"level": "Missing"}):
+        caplog.clear()
         refused = client.post(f"{B}/sketch/resolve", json={**body, **extra})
-        assert refused.status_code == 422 and refused.json()["error"] == "invalid_args"
-        assert '"Base", "Shelf"' in refused.json()["message"]
+        assert refused.status_code == 422
+        assert refused.json() == {"error": "invalid_args", "message": "Check the sketch strokes and choose a level for a 3D view."}
+        assert any(r.name == "backend.bridge" and r.levelno == logging.WARNING
+                   and 'Choose a level for the 3D sketch. Available levels: "Base", "Shelf".' in r.getMessage()
+                   for r in caplog.records)
     reply = client.post(f"{B}/sketch/resolve", json={**body, "level": "Shelf"})
     assert reply.status_code == 200
     result = reply.json()
@@ -153,9 +156,23 @@ def test_resolve_refuses_what_it_cannot_read(plan_view, client):
                 {"capture_id": shot["capture_id"], "strokes": [[[0, 0], [5000, 0]]]}):
         reply = client.post(f"{B}/sketch/resolve", json=bad)
         assert reply.status_code == 422 and reply.json()["error"] == "invalid_args", bad
-    plan_view.update(gone=True)
-    gone = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": [STROKE]})
-    assert gone.status_code == 409 and gone.json()["error"] == "view_changed"
+
+
+@pytest.mark.parametrize("language,message", [
+    (None, "The captured view could not be read. Capture the view again."),
+    ("en", "The captured view could not be read. Capture the view again."),
+    ("zh", "无法读取已捕获的视图. 请重新捕获视图."),
+], ids=["default", "en", "zh"])
+def test_resolve_logs_the_addin_view_error_and_returns_a_host_message(plan_view, client, caplog, language, message):
+    shot = capture(client)
+    diagnostic = "Fixture add-in could not open view 32 in fake-document"
+    plan_view.update(gone=diagnostic)
+    reply = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": [STROKE]},
+                        headers={"Accept-Language": language} if language else {})
+    assert reply.status_code == 409
+    assert reply.json() == {"error": "view_changed", "message": message}
+    assert any(r.name == "backend.bridge" and r.levelno == logging.WARNING
+               and diagnostic in r.getMessage() for r in caplog.records)
 
 
 def test_a_capture_belongs_to_its_device_and_expires(plan_view, client, monkeypatch):
@@ -164,88 +181,6 @@ def test_a_capture_belongs_to_its_device_and_expires(plan_view, client, monkeypa
     assert store.get("another-device", shot["capture_id"]) is None
     monkeypatch.setattr(sketches.time, "monotonic", lambda: 10 ** 9)
     assert store.get(next(iter(store._items.values())).scope, shot["capture_id"]) is None
-
-
-def chat(client, message, **extra):
-    return client.post("/api/chat", json={"message": message, **extra}, headers=HEADERS)
-
-
-def test_the_chat_gets_the_sketch_as_model_coordinates_after_the_designers_words(plan_view, client, model):
-    shot = capture(client)
-    model.turns.append(text_turn("ok"))
-    reply = chat(client, "draw a wall on the red line", sketch={"capture_id": shot["capture_id"], "strokes": [STROKE]})
-    assert reply.status_code == 200, reply.text
-    assert events(sse(reply.text), "error") == []
-    sent = model.last_messages()[-1]["content"]
-    text = sent if isinstance(sent, str) else " ".join(p.get("text", "") for p in sent)
-    assert text.startswith("draw a wall on the red line\n\nDesigner's sketch (drawn by the designer on a capture of "
-                           "the plan view \"L1\", level \"L1\"")
-    assert "line 1 from (-3000, 5000) [the end of wall id 11] to (0, 5000) [on wall id 12], length 3000 mm" in text
-    assert "source designer" in text
-    # No image went along: none was sent, and this model takes none.
-    assert "image_url" not in json.dumps(model.requests) and PICTURE not in json.dumps(model.requests)
-
-
-def test_the_sketch_is_read_again_by_the_host_and_bad_ones_stop_the_turn(plan_view, client, model):
-    shot = capture(client)
-    good = {"capture_id": shot["capture_id"], "strokes": [STROKE]}
-    for body, status, code in (
-            ({"sketch": {**good, "capture_id": "ab" * 16}}, 404, "unknown_sketch"),
-            ({"sketch": {**good, "strokes": [[[1, 1], [2, 2]]]}}, 422, "invalid_args"),
-            ({"sketch": {**good, "image": "not base64 !"}}, 422, "invalid_args"),
-            ({"sketch": {**good, "image": png(800, 400)}}, 422, "invalid_args"),
-            ({"sketch": {**good, "lines": [{"points": [{"x": 1, "y": 2}]}]}}, 422, "invalid_args"),
-            ({"sketch": good, "bridge": False}, 422, "invalid_args")):
-        reply = chat(client, "draw a wall here", **body)
-        assert reply.status_code == status and code in reply.text, (body, reply.text)
-    assert model.requests == []                                    # no model was called
-
-
-def test_chat_projects_the_3d_sketch_onto_the_requested_level(plan_view, client, model):
-    plan_view.update(frame=TILTED, expected_level="Shelf")
-    model.turns.append(text_turn("ok"))
-    reply = chat(client, "draw here", sketch={"capture_id": capture(client)["capture_id"], "strokes": [STROKE], "level": "Shelf"})
-    assert reply.status_code == 200
-    assert '3D view "Tilted box", projected onto level "Shelf"' in model.last_messages()[-1]["content"]
-
-
-def test_the_drawn_picture_becomes_a_session_capture_and_never_reaches_a_model_without_vision(plan_view, client, model):
-    shot = capture(client)
-    drawn = png(1600, 800)
-    model.turns.append(text_turn("ok"))
-    reply = chat(client, "draw a wall here", sketch={"capture_id": shot["capture_id"], "strokes": [STROKE], "image": drawn})
-    assert reply.status_code == 200, reply.text
-    assert drawn not in json.dumps(model.requests)
-    session = next(iter(get_session_store()._sessions.values()))
-    (entry,) = session.captures.entries
-    assert entry.png == drawn and entry.summary == "L1 - designer's sketch (1600 x 800)"
-
-
-def test_late_refusal_does_not_store_a_picture_and_retry_shows_it_to_the_planner(plan_view, roles_env, client, model, tmp_path):
-    from backend.api import chat as chat_module
-
-    configure_vision(roles_env, tmp_path)
-    session = get_session_store().get_or_create()
-    body = {"session_id": session.session_id, "message": "draw here",
-            "sketch": {"capture_id": capture(client)["capture_id"], "strokes": [STROKE], "image": PICTURE}}
-    # Simulate another turn completing while the device read yields, just before the final lock check.
-    async def competing_turn(*args):
-        session.next_turn()
-        return None, set(), None
-
-    with roles_env.context() as patch:
-        patch.setattr(chat_module, "message_picks", competing_turn)
-        refused = client.post("/api/chat", json=body)
-    assert refused.status_code == 409 and refused.json()["error"] == "turn_in_progress"
-    assert not session.captures.entries and not model.requests and PICTURE not in refused.text
-    model.turns.append(text_turn("ok"))
-    accepted = client.post("/api/chat", json=body)
-    assert accepted.status_code == 200 and not events(sse(accepted.text), "error")
-    entry, = session.captures.entries
-    assert events(sse(accepted.text), "capture_context") == [{"states": {entry.id: "used"}}]
-    request, = model.requests
-    assert json.dumps(request["messages"]).count("data:image/png;base64," + PICTURE) == 1
-    assert PICTURE not in accepted.text and PICTURE not in str(session.history)
 
 
 def test_checked_png_reads_only_the_header():
@@ -266,7 +201,7 @@ def test_a_stroke_has_at_most_the_points_the_page_sends_and_a_point_two_numbers(
                 [STROKE] * 9):
         reply = client.post(f"{B}/sketch/resolve", json={"capture_id": shot["capture_id"], "strokes": bad})
         assert reply.status_code == 422 and reply.json()["error"] == "invalid_args"
-        refused = client.post("/api/chat", json={"message": "draw", "sketch": {"capture_id": shot["capture_id"], "strokes": bad}},
+        refused = post_chat(client, json={"message": "draw", "sketch": {"capture_id": shot["capture_id"], "strokes": bad}},
                               headers=HEADERS)
         assert refused.status_code == 422
 
@@ -274,7 +209,7 @@ def test_a_stroke_has_at_most_the_points_the_page_sends_and_a_point_two_numbers(
 def test_a_refused_chat_sketch_does_not_echo_the_picture(plan_view, client):
     shot = capture(client)
     huge = "A" * (4 * sketches.MAX_IMAGE_BYTES)
-    reply = client.post("/api/chat", json={"message": "draw", "sketch": {
+    reply = post_chat(client, json={"message": "draw", "sketch": {
         "capture_id": shot["capture_id"], "strokes": [STROKE], "image": huge}}, headers=HEADERS)
     assert reply.status_code == 422 and reply.json() == {"error": "invalid_args"}
     assert "AAAA" not in reply.text
@@ -299,10 +234,50 @@ def test_the_sketch_routes_are_rate_limited_like_confirm(plan_view, client, monk
         assert reply.status_code == 429 and reply.json()["error"] == "rate_limited"
 
 
-@pytest.mark.parametrize("name", [r"Plan\q", "Plan\\", r'Plan "A"', r"L1"])
-def test_a_view_name_cannot_break_the_text_block(name):
-    from backend.api.chat import sketch_block
-    drawn = {"view_name": name, "level": "L1", "lines": [{"line": 1, "length_mm": 10, "points": [{"x": 0, "y": 0}, {"x": 10, "y": 0}]}]}
-    text = sketch_block(drawn)
-    assert text.startswith("Designer's sketch (") and "\\" not in text.split("; the host converted")[0]
-    assert ', level "L1"; the host converted' in text
+
+@pytest.mark.parametrize("images", [True, False])
+def test_chat_forwards_points_in_mm_and_byte_free_image_metadata(local_env, make_client, plan_view, model, caplog, tmp_path, images):
+    from tests.test_chat import start
+    from tests.test_deploy_mode import LOCAL
+    from backend.log_store import get_log_store
+    from tests.test_models_file import ONE_MODEL, write_models
+    write_models(tmp_path, ONE_MODEL.replace("api_key_env:", "vision: true, api_key_env:"))
+    local_env.setenv("W5A_FAKE_MAIN_KEY", "fixture-vision")
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    if not images:
+        local_env.setenv("CAPTURE_CONTEXT", "off")
+    with make_client(**LOCAL) as client:
+        shot = capture(client)
+        sketch = {"capture_id": shot["capture_id"], "strokes": [STROKE]}
+        resolved = client.post(B + "/sketch/resolve", json=sketch).json()
+        before = len(plan_view["requests"])
+        if not images:
+            model.turns.append(tool_turn(("look", {})))
+        model.turns.append(text_turn("I see the line"))
+        sid, frames = start(client, "Check my sketch", headers={}, sketch={**sketch, "image": PICTURE})
+        metadata, = events(frames, "context")
+        assert ("image" in metadata["counts"]) == images and "points" in metadata["counts"]
+        prompt = json.dumps(model.requests[-1]["messages"])
+        assert (PICTURE in prompt) == images
+        if not images:
+            assert not any(r["method"] == "export_view_image_in_revit" for r in plan_view["requests"][before:])
+            assert not events(frames, "look") and len(model.requests) == 2
+            for request in model.requests:
+                assert "look" not in [tool["function"]["name"] for tool in request["tools"]]
+                assert not any(part["type"] in ("image_url", "input_image") for msg in request["messages"]
+                               if isinstance(msg["content"], list) for part in msg["content"])
+        for point in resolved["lines"][0]["points"]:
+            assert str(point["x"]) in prompt and str(point["y"]) in prompt
+        store = get_log_store()
+        assert PICTURE not in str(frames) + str(store.query()) + str(store.calls_of_session(sid)) + caplog.text
+
+
+@pytest.mark.parametrize("image", [base64.b64encode(b"GIF89a" + bytes(40)).decode(), png(1600, 801)])
+def test_chat_refuses_non_png_or_wrong_dimensions(local_env, make_client, plan_view, model, image):
+    from tests.test_deploy_mode import LOCAL
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        sketch = {"capture_id": capture(client)["capture_id"], "strokes": [STROKE], "image": image}
+        reply = client.post("/api/chat", headers=HEADERS, json={"message": "Inspect", "sketch": sketch})
+    assert reply.status_code == 422 and reply.json()["error"] == "invalid_args"
+    assert image not in reply.text and not model.requests

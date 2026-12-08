@@ -39,13 +39,10 @@ describe('the pages', () => {
     expect(html.toLowerCase()).not.toContain('slot')
   })
 
-  it('the conversation has a project context panel with snapshot and comparison controls', () => {
+  it('the conversation has a project context panel with a snapshot', () => {
     const html = renderToStaticMarkup(<TaskPage events={noEvents} />)
     expect(html).toContain('Project context')
     expect(html).toContain('Snapshot')
-    expect(html).toContain('Compare with no bridge')
-    expect(html).toContain('With the bridge')
-    expect(html).toContain('bridge=false')
     // nothing proposed yet: no card, no token panel
     expect(html).not.toContain('4. Spec card')
     expect(html).not.toContain('5. Confirm and run')

@@ -6,7 +6,7 @@ from backend.log_store import get_log_store
 from tests.conftest import FIXTURE_ADMIN_PASSWORD
 from tests.fake_model import json_turn, text_turn
 from tests.test_api_v1 import B
-from tests.test_host_loop import HEADERS, model  # noqa: F401
+from tests.chat_helpers import HEADERS, model  # noqa: F401
 from tests.test_workbench import addin, workbench_handler, CAPABILITIES, NOT_COMPILED  # noqa: F401
 
 ADMIN = {**HEADERS, "X-Admin-Token": FIXTURE_ADMIN_PASSWORD}

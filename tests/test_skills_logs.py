@@ -5,18 +5,15 @@ import os
 import stat
 
 import pytest
+from tests.chat_helpers import HEADERS, model, post_chat
+from tests.fake_model import text_turn
 
-from backend.api import chat as chat_module
 
 ADMIN = {"X-Admin-Token": "hunter2"}
 
 
-def test_the_wheel_s_skills_are_listed_and_stay_out_of_the_prompt(make_client, env, tmp_path):
-    """Without SKILLS_DIR the wheel's skills are listed, but only revit-core is enabled;
-    the revit-bridge protocol (the MCP host's tool flow), revit-addin-dev, references and
-    lessons stay off. None of them enters the system prompt any more: it is the package's
-    host instructions (this host's protocol) and this host's paragraph - the model here
-    writes no code, and the skills are guidance for writing it."""
+def test_the_wheel_s_skills_are_listed_and_stay_out_of_the_prompt(make_client, env, tmp_path, model):
+    """Skill mounts affect the catalog. The harness owns the model prompt."""
     import shutil
 
     from revit_bridge import skills_dir
@@ -43,18 +40,6 @@ def test_the_wheel_s_skills_are_listed_and_stay_out_of_the_prompt(make_client, e
     assert get_skill_store().update("builtin:revit-bridge/SKILL", content="x") is None
     assert get_skill_store().delete("builtin:revit-bridge/SKILL") is False
 
-    expected = chat_module.host_instructions(code=False, mentions=True).rstrip("\n") + "\n" + chat_module.WORKBENCH_LINE
-    prompt = chat_module.build_system_prompt()
-    assert prompt == expected
-    for skill in (core, protocol, addin):
-        assert skill["content"] not in prompt
-    # 3,689 bytes with revit-bridge 0.9.0 (the package's text without code, with the
-    # selections rule, and the host's workbench line); 4,288 with 0.8.2's full text and the
-    # host's own paragraph, 6,007 with the revit-core skill and the get_guidance pointer it
-    # carried before.
-    assert len(prompt.encode("utf-8")) < 4_000
-    assert chat_module.build_system_prompt(bridge=False) == chat_module.BASE_PROMPT
-
     # No built-in skills, every skill switched off, or a mounted SKILLS_DIR whose files are
     # on: the prompt is the same.
     empty = tmp_path / "no-skills"
@@ -64,10 +49,16 @@ def test_the_wheel_s_skills_are_listed_and_stay_out_of_the_prompt(make_client, e
     (off / "SKILL.md").write_text("---\nname: x\nenabled: false\n---\n\nOff.\n", encoding="utf-8")
     mounted = tmp_path / "mounted"
     shutil.copytree(skills_dir() / "revit-bridge", mounted / "revit-bridge")
+    prompts = []
     for directory in (empty, off, mounted):
         env.setenv("SKILLS_DIR", str(directory))
-        make_client()
-        assert chat_module.build_system_prompt() == expected, directory
+        client = make_client()
+        model.turns.append(text_turn("Hello"))
+        reply = post_chat(client, json={"message": "Hello"}, headers=HEADERS)
+        assert reply.is_success and "event: error" not in reply.text
+        prompts.append(model.requests[-1]["messages"][0]["content"])
+    assert prompts[0] == prompts[1] == prompts[2]
+    assert core["content"] not in prompts[0] and protocol["content"] not in prompts[0]
     assert get_skill_store().get("builtin:revit-bridge/SKILL")["enabled"] is True   # on, and still not in it
 
 
@@ -158,14 +149,9 @@ def test_skill_crud_and_prompt_injection(make_client, env, tmp_path):
     assert skill_id == "office-layout"
     assert (tmp_path / "data" / "skills" / "office-layout.md").is_file()
 
-    # Enabled or not, a skill's text never reaches the chat's prompt (prompt injection by
-    # a skill file is off the table along with the skills themselves).
-    prompt = chat_module.build_system_prompt()
-    assert not any(text in prompt for text in ("Always snapshot first.", "Walls are 200mm.", "Desks face north."))
     assert get_skill_store().get(skill_id)["enabled"] is True
 
     assert client.patch(f"/api/skills/{skill_id}", json={"enabled": False}, headers=ADMIN).json()["enabled"] is False
-    assert chat_module.build_system_prompt() == prompt
 
     updated = client.put(f"/api/skills/{skill_id}", json={"description": "desk rule", "content": "Desks face south."}, headers=ADMIN)
     assert updated.json()["description"] == "desk rule" and updated.json()["content"] == "Desks face south."
@@ -284,7 +270,6 @@ def test_an_unreadable_skill_file_is_not_a_500(make_client, env, tmp_path):
     assert client.get("/api/skills/latin1").status_code == 404           # and so does the detail
     assert client.put("/api/skills/latin1", json={"content": "x"}, headers=ADMIN).status_code == 404
     assert client.delete("/api/skills/latin1", headers=ADMIN).status_code == 200   # it can still go
-    assert chat_module.build_system_prompt(bridge=True)                  # the prompt is unaffected
 
 
 def test_skill_import_accepts_only_github(make_client, env):

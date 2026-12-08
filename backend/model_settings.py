@@ -7,11 +7,11 @@ from typing import Annotated, Literal
 import httpx
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
 
-from backend.llm import LLMError, endpoint, has_credential, is_loopback_host, public_endpoint
+from backend.model_endpoint import LLMError, endpoint, has_credential, is_loopback_host, public_endpoint
 from backend.private_settings import PrivateSettingsFile, StoreCorrupt, StoreUnavailable, settings_home
 
-Scope = Literal["shared", "planner", "analyst", "supervisor"]
-SCOPES = ("shared", "planner", "analyst", "supervisor")
+Scope = Literal["shared", "planner", "looker"]
+SCOPES = ("shared", "planner", "looker")
 _GROUP_FILE = PrivateSettingsFile("secrets.json", ".models.lock", 128 * 1024)
 
 
@@ -35,7 +35,7 @@ class ModelSettingsFile(PrivateSettingsFile):
 MODEL_FILE = ModelSettingsFile(_GROUP_FILE.filename, _GROUP_FILE.lockfile, 512 * 1024)
 
 
-SelectionRole = Literal["analyst", "planner", "supervisor", "optimizer", "reviewer", "scout", "looker"]
+SelectionRole = Literal["planner", "looker"]
 LIBRARY_LIMIT = 20
 SAVED_NAME = r"[A-Za-z][A-Za-z0-9_-]{0,39}"
 # File entry names also allow dots and an initial digit or punctuation.
@@ -131,13 +131,14 @@ def _check_public_fields(store: ModelStore):
 
 def _profiles(groups: dict) -> ModelStore:
     try:
-        if groups.keys() - set(SCOPES) - {"library", "selection"}:
+        retired = {"analyst", "supervisor", "optimizer", "reviewer", "scout"}
+        if groups.keys() - retired - set(SCOPES) - {"library", "selection"}:
             raise ValueError
         store = ModelStore(profiles={s: groups[s] for s in SCOPES if s in groups},
-                           library=groups.get("library", {}), selection=groups.get("selection", {}))
+                           library=groups.get("library", {}), selection={k: v for k, v in groups.get("selection", {}).items() if k not in retired})
         _check_public_fields(store)
         return store
-    except ValueError:
+    except (ValueError, AttributeError):
         raise StoreUnavailable from None
 
 

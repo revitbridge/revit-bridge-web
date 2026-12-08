@@ -11,7 +11,7 @@ from starlette.datastructures import MutableHeaders
 from backend.api.errors import ApiError, ErrorBody, responses
 from backend.api.logs import verify_admin
 from backend.config import get_settings, is_loopback
-from backend.llm import LLMError
+from revit_harness.embed import LLMError
 from backend.model_discovery import ModelList, ModelsUnavailable, discover
 from backend.model_settings import (
     LIBRARY_LIMIT, SAVED_NAME, SCOPES, LibraryProfile, ModelEndpoint, ModelKey, Profile, ProfileWrite, Scope, SelectionRole,

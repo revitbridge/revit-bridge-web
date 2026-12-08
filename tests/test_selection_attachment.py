@@ -1,14 +1,15 @@
-"""Chat attachments and execution gates with a scripted model and fake add-in."""
+"""Verified designer selection attached to a service turn."""
 import pytest
+from backend import chat_context
+from backend.api import bridge
+from backend.chat_service import WebRevit
 
-from tests.fake_model import json_turn, text_turn, tool_turn
-from tests.test_api_v1 import B, spec_for
-from tests.test_auto_run import client, rotate_turn  # noqa: F401
-from tests.test_host_loop import HEADERS, events
-from tests.test_mentions import picker  # noqa: F401
-from tests.test_multi_step import request
-from tests.test_roles import DONE, ROUTING_TOOL, model  # noqa: F401
-from tests.test_selection_capture import STATE, native, select_one
+from tests.chat_helpers import HEADERS, events, model, sse
+from tests.fake_model import text_turn, tool_turn
+from tests.test_chat import decide, start
+from tests.test_deploy_mode import LOCAL
+from tests.test_mentions import picker
+from tests.test_selection_capture import STATE, native
 
 SELECTED = {"count": 1, "stamp": "selected", "document_id": "fake-document"}
 
@@ -22,165 +23,142 @@ def many(picker, count=21):
     return state
 
 
-def rotate_pick():
-    spec = spec_for("rotate_elements", angle=90, element_ids="93")
-    for p in spec["parameters"]:
-        if p["name"] == "angle":
-            p.update(source="designer", evidence="angle=90", unit=None)
+@pytest.mark.parametrize("count,mentions,change", [
+    (20, [{"kind": "element", "id": 100, "document_id": "fake-document"}], None),
+    (21, [], "membership"),
+    (20, [{"kind": "level", "id": 1}], "document"),
+    (21, [], "unreachable"),
+])
+def test_selection_target_card_checks_the_attached_selection_at_approval(local_env, make_client, picker, model, monkeypatch,
+                                                                        count, mentions, change):
+    observed = many(picker, count)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    model.turns.append(tool_turn(("run", {"tool": "rotate_elements", "params": {"angle": 90}, "task": "Rotate selection"})))
+    with make_client(**LOCAL) as client:
+        sid, frames = start(client, "Rotate the selected elements 90 degrees", current_selection=observed, mentions=mentions)
+        assert events(frames, "context")[0]["counts"]["elements"] == count
+        card, = events(frames, "spec")
+        assert card["selection_count"] == count and card["reconcile"]["ready"]
+        binding, = [p for p in card["spec"]["parameters"] if p["name"] == "element_ids"]
+        ids = [str(i) for i in range(100, 100 + count)]
+        assert binding["value"] == ",".join(ids) and binding["evidence"] == "tool:current_selection"
+        assert "from the current selection" in binding["display"] and binding["display"] in card["card"]
+        if count == 21:
+            assert binding["display"] == ", ".join(ids[:20]) + " (+1 more; 21 from the current selection)"
+        if change == "membership":
+            picker["selection"] = [*picker["selection"][:-1], {"id": 999}]
+        elif change == "document":
+            picker["document_id"] = "other-document"
+        elif change == "unreachable":
+            async def disconnected(self):
+                raise ConnectionError("Fake add-in is offline")
+            with monkeypatch.context() as offline:
+                offline.setattr(WebRevit, "client", disconnected)
+                refused = decide(client, sid, "approve", card["card_id"])
+            assert refused.status_code == 200
+            assert [name for name, _ in sse(refused.text)] == ["error", "done"]
+            assert events(sse(refused.text), "error")[0]["code"] == "revit_unreachable"
+        response = decide(client, sid, "approve", card["card_id"])
+        assert response.status_code == 200
+        frames = sse(response.text)
+        writes = [r for r in picker["fake"].requests if "RotateElement" in r["params"].get("code", "")]
+        if change in ("document", "membership"):
+            assert [name for name, _ in frames] == ["error", "done"]
+            assert events(frames, "error")[0]["code"] == "selection_changed"
+            assert not writes
+            again = decide(client, sid, "approve", card["card_id"])
+            assert again.status_code == 422 and again.json()["error"] == "not_ready"
         else:
-            p.update(source="tool", evidence="mention:element#93")
-    return tool_turn(("propose_spec", {"spec": spec}))
+            receipt, = events(frames, "execution")
+            assert receipt["success"] and len(writes) == 1
 
 
-def test_large_selection_allows_an_ordinary_chat_message(client, model, picker):
-    state = many(picker)
-    model.script("analyst", json_turn({"route": "chat", "facts_needed": [], "note": "Hello."}))
-    _, frames = request(client, message="Hello", current_selection=state)
-    report, = events(frames, "mentions")
-    assert not report["resolved"] and report["current_selection"]["count"] == 21
-    assert model.roles == ["analyst"]
+def test_verified_pages_use_the_observed_count(local_env, make_client, picker, model):
+    observed = many(picker, 21)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        model.turns.append(text_turn("Read"))
+        _, frames = start(client, "Read the selection", current_selection={**observed, "count": 1})
+        context, = events(frames, "context")
+        assert {row["id"] for row in context["elements"]} == set(range(100, 121))
 
 
-@pytest.mark.parametrize("size", [1, 21])
-@pytest.mark.parametrize("reattach", [False, True])
-def test_only_this_messages_selection_is_an_auto_origin(client, model, picker, size, reattach):
-    state = many(picker) if size > 1 else SELECTED
-    if size == 1:
-        select_one(picker)
-    model.script("analyst", json_turn(ROUTING_TOOL), json_turn(ROUTING_TOOL))
-    model.script("planner", text_turn("Ready."), rotate_pick() if size == 1 else rotate_turn())
-    model.script("supervisor", json_turn(DONE))
-    sid, _ = request(client, message="Remember these", current_selection=state)
-    _, frames = request(client, session_id=sid, message="Rotate, angle=90", run="auto",
-                        **({"current_selection": state} if reattach else {}))
-    card, = events(frames, "spec")
-    assert card["run"] == ("auto" if reattach else "confirm")
-    assert bool(events(frames, "execution")) == reattach
-    if reattach:
-        assert events(frames, "execution")[0]["success"]
-    else:
-        assert card["run_reason"] == "unverified_evidence"
+def test_assistant_selection_is_not_attached(local_env, make_client, picker, model):
+    observed = many(picker, 1)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        bridge.device_selection().assistant = True
+        model.turns.append(text_turn("Hello"))
+        _, frames = start(client, "Hello", current_selection=observed)
+    assert not events(frames, "context")
+    assert "harness element read" not in model.last_messages()[-1]["content"]
 
 
-@pytest.mark.parametrize("count,extra,reference", [(20, [], False), (21, [], True),
-    (20, [{"kind": "element", "id": 100, "document_id": "fake-document"}], False),
-    (20, [{"kind": "level", "id": 1}], True)])
-def test_combined_limit_and_reference_card(client, model, picker, count, extra, reference):
-    state = many(picker, count)
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    model.script("planner", rotate_turn(), text_turn("Review."))
-    sid, frames = request(client, message="Rotate, angle=90", current_selection=state, mentions=extra)
-    report, = events(frames, "mentions")
-    card, = events(frames, "spec")
-    assert len(report["resolved"]) == (len(extra) if reference else count)
-    if reference:
-        ref = card["selection_reference"]
-        assert ref == {**state, "categories": {"OST_Doors": 1, "OST_Walls": count - 1}}
-        assert "leave element parameters empty" in str(model.requests).lower()
-        for key in ("stamp", "document_id"):
-            previous, state[key] = state[key], "different"
-            result = client.post(B + "/spec/confirm", json={"session_id": sid, "spec": card["spec"]})
-            assert result.status_code == 409 and result.json()["error"] == "selection_changed"
-            state[key] = previous
-        assert client.post(B + "/spec/confirm", json={"session_id": sid, "spec": card["spec"]}).is_success
-    else:
-        assert "selection_reference" not in card
+@pytest.mark.parametrize("change", ["stamp", "generation", "assistant"])
+def test_selection_changed_during_read_is_refused(local_env, make_client, picker, model, monkeypatch, change):
+    observed = many(picker, 1)
+    current = dict(observed)
+    native(picker["fake"], {STATE: lambda _: current})
+    original = chat_context.mention_candidates
 
-
-def test_changed_reference_waits_before_auto_execution(client, model, picker):
-    state = many(picker)
-    reads = 0
-
-    def change_after_message(_):
-        nonlocal reads
-        reads += 1
-        return {**state, "stamp": "other" if reads > 2 else state["stamp"]}
-
-    native(picker["fake"], {STATE: change_after_message})
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    model.script("planner", rotate_turn())
-    _, frames = request(client, message="Rotate, angle=90", current_selection=state, run="auto")
-    card, = events(frames, "spec")
-    assert card["run"] == "confirm" and card["run_reason"] == "selection_changed"
-    assert not events(frames, "execution")
-    assert not any("RotateElement" in r["params"].get("code", "") for r in picker["fake"].requests)
-
-
-def test_attachment_excluded_from_answers_and_receipts(client, model, picker):
-    select_one(picker)
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    form = {"questions": [{"id": "angle", "text": "Angle?", "options": [{"label": "90", "value": 90},
-                                                               {"label": "45", "value": 45}]}]}
-    model.script("planner", tool_turn(("ask_designer", form)))
-    sid, frames = request(client, message="Rotate something")
-    q, = events(frames, "questions")
-    for extra in ({"message": "90", "answers": {"ask_id": q["ask_id"], "items": [{"id": "angle", "label": "90", "value": 90}]}},
-                  {"execution": {"success": True}}, {"message": "Picked", "selection_answer": q["ask_id"]},
-                  {"message": "Hello", "bridge": False}):
-        reply = client.post("/api/chat", headers=HEADERS, json={"session_id": sid, **extra, "current_selection": SELECTED})
-        assert reply.status_code == 422 and reply.json()["error"] == "invalid_args"
-    assert STATE not in [r["method"] for r in picker["fake"].requests]
-
-
-def test_disabled_and_unresolved_are_omitted_with_reasons(client, model, picker, monkeypatch):
-    from backend.api import chat
-    state = many(picker, 3)
-    candidates = chat.mention_candidates
-
-    async def disable_one(*args, **kwargs):
-        page = await candidates(*args, **kwargs)
-        page["items"][0]["disabled"] = True
-        picker["elements"] = picker["elements"][:2]  # Third id can no longer resolve.
+    async def change_after_page(*args, **kwargs):
+        page = await original(*args, **kwargs)
+        if change == "stamp":
+            current["stamp"] = "new"
+        elif change == "generation":
+            bridge.device_selection().generation += 1
+        else:
+            bridge.device_selection().assistant = True
         return page
 
-    monkeypatch.setattr(chat, "mention_candidates", disable_one)
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    model.script("planner", text_turn("Received."))
-    _, frames = request(client, message="Inspect", current_selection=state)
-    report, = events(frames, "mentions")
-    assert [row["id"] for row in report["resolved"]] == [101]
-    assert report["current_selection"]["count"] == 1
-    assert report["current_selection"]["omitted"] == {"disabled": 1, "not_found": 1}
+    monkeypatch.setattr(chat_context, "mention_candidates", change_after_page)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        response = client.post("/api/chat", headers=HEADERS, json={"message": "Inspect", "current_selection": observed})
+    assert response.status_code == 409 and response.json()["error"] == "selection_changed"
+    assert not model.requests
 
 
-def test_unreadable_detail_page_keeps_the_elements_that_resolve(client, model, picker):
-    state = many(picker, 3)
-    picker["elements"] = picker["elements"][1:]
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    model.script("planner", text_turn("Received."))
-    _, frames = request(client, message="Inspect", current_selection=state)
-    report, = events(frames, "mentions")
-    assert {row["id"] for row in report["resolved"]} == {101, 102}
-    assert report["current_selection"]["omitted"] == {"revit_error": 1}
+@pytest.mark.parametrize("failure", ["state", "page", "timeout"])
+def test_failed_selection_is_omitted_but_explicit_picks_reach_model(local_env, make_client, picker, model, monkeypatch, failure):
+    observed = many(picker, 1)
+    if failure == "state":
+        native(picker["fake"], {STATE: lambda _: {}})
+    else:
+        async def failed_page(*args, **kwargs):
+            if failure == "timeout":
+                raise TimeoutError
+            return {"error": "read_failed"}
+        monkeypatch.setattr(chat_context, "mention_candidates", failed_page)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        model.turns.append(text_turn("Read"))
+        _, frames = start(client, "Inspect", current_selection=observed, mentions=[{"kind": "level", "id": 2}])
+    context, = events(frames, "context")
+    assert context["selection_omitted"] is True and not context["elements"]
+    prompt = str(model.last_messages())
+    assert "selection could not be read and was omitted" in prompt and "level: L2" in prompt
 
 
-def test_reference_has_bounded_counts_and_server_observed_size(client, model, picker):
-    state = many(picker)
-    for row in picker["elements"]:
-        row["category"] = f"OST_Category{row['id']}"
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    model.script("planner", text_turn("Received."))
-    _, frames = request(client, message="Inspect", current_selection={**state, "count": 1})
-    report, = events(frames, "mentions")
-    ref = report["current_selection"]
-    assert ref["count"] == 21 and ref["categories_partial"]
-    assert len(ref["categories"]) == 20 and set(ref["categories"].values()) == {1}
-    assert not report["resolved"] and "mention:element#" not in str(model.requests)
+def test_combined_distinct_element_limit(local_env, make_client, picker, model):
+    observed = many(picker, 200)
+    picker["elements"] = [*picker["elements"], {**picker["elements"][0], "id": 999}]
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        body = {"message": "Inspect", "current_selection": observed}
+        refused = client.post("/api/chat", headers=HEADERS, json={**body, "mentions": [{"kind": "element", "id": 999}]})
+        assert refused.status_code == 422 and refused.json()["error"] == "too_many_elements"
+        assert not model.requests
+        model.turns.append(text_turn("Read"))
+        _, frames = start(client, "Inspect", current_selection=observed, mentions=[{"kind": "element", "id": 100}])
+    assert events(frames, "context")[0]["counts"]["elements"] == 200
 
 
-def test_mismatch_invalidates_cached_indicator_without_waiting(client, picker):
-    state = many(picker)
-    old = client.get(B + "/selection-state").json()
-    state["stamp"] = "new"
-    reply = client.post("/api/chat", headers=HEADERS, json={"message": "Inspect", "current_selection": old})
-    assert reply.status_code == 409 and reply.json()["error"] == "selection_changed"
-    assert client.get(B + "/selection-state").json()["stamp"] == "new"
-
-
-def test_unavailable_state_sends_text_and_reports_omissions(client, model, picker):
-    native(picker["fake"], {STATE: lambda _: {"invalid": True}})
-    model.script("analyst", json_turn(ROUTING_TOOL))
-    model.script("planner", text_turn("Received."))
-    _, frames = request(client, message="Inspect", current_selection=SELECTED)
-    report, = events(frames, "mentions")
-    assert not report["resolved"] and report["current_selection"]["omitted"] == {"selection_unavailable": 1}
+@pytest.mark.parametrize("change", [{"stamp": "obsolete"}, {"document_id": "different"}])
+def test_stale_attachment_is_refused_before_provider(local_env, make_client, picker, model, change):
+    observed = many(picker, 1)
+    local_env.setenv("ALLOW_BROWSER_KEYS", "on")
+    with make_client(**LOCAL) as client:
+        response = client.post("/api/chat", headers=HEADERS, json={"message": "Read", "current_selection": {**observed, **change}})
+        assert response.status_code == 409 and response.json()["error"] == "selection_changed"
+        assert not model.requests

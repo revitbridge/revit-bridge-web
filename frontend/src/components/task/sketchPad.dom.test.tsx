@@ -225,10 +225,9 @@ it('keeps an oversized picture visible with the coordinates-only note before and
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,' + image)
   vi.spyOn(client, 'apiFetch').mockResolvedValueOnce(shot).mockResolvedValueOnce(reading(1))
   const requests: HostRequest[] = []
-  const flow = createTaskFlow({ api: { reconcile: vi.fn(), confirm: vi.fn(), runTool: vi.fn() },
-    events: async function* (req) { requests.push(req); yield { type: 'done' } } })
-  const render = () => act(() => root.render(<ChatPanel title="Task" transcript={flow.store.getState().bridge} sketching
-    onSend={(text, mentions, selection, draft) => flow.send(text, mentions, undefined, undefined, selection, draft)} />))
+  const flow = createTaskFlow(async function* (req) { requests.push(req); yield { type: 'done' } }, async function* () {})
+  const render = () => act(() => root.render(<ChatPanel title="Task" transcript={flow.store.getState()} sketching
+    onSend={(text, mentions, selection, draft) => flow.send(text, mentions, undefined, selection, draft)} />))
   render()
   act(() => button('Sketch on view').click())
   await flush()

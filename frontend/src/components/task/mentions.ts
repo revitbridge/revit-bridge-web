@@ -1,11 +1,7 @@
-/* The chat's picks (@level, @type, @link): the picker's candidates from
-   GET /api/v1/bridge/mentions, the picks as POST /api/chat takes them, and what the
-   turn's `mentions` event says about each - the sent message shows it, and a pick the
-   host found gone or not valid is marked in the input when it is used again. Nothing
-   here decides what an item is or what the model gets: the host and the package do. */
+/* Model picks for the chat composer. */
 
 import { uiText } from '../../utils/strings'
-import type { ChatMessage, MentionRef, MentionReport, SentMention } from '../../types/api'
+import type { MentionRef, SentMention } from '../../types/api'
 import type { ElementShape, FetchCandidates, FetchPreview, Mention, MentionCandidates, MentionKind, MentionOptions } from '../../types/hostv2'
 import { MAX_PICKS } from '../../types/hostv2'
 import { getErrorMessage, isAbortError } from '../../utils/errors'
@@ -104,60 +100,6 @@ export const mentionRefs = (mentions: Mention[]): MentionRef[] =>
 export const pendingMentions = (mentions: Mention[]): SentMention[] =>
   distinctMentions(mentions).map(m => ({ ...m, status: 'pending' }))
 
-const sameItem = (kind: unknown, id: unknown, m: Mention) => kind === m.kind && id === m.id
-
-/* Each pick of the sent message with what the turn's mentions event says about it. */
-export function withReport(sent: SentMention[], report: MentionReport): SentMention[] {
-  return sent.map(m => {
-    if (report.resolved.some(item => sameItem(item.kind, item.id, m))) return { ...m, status: 'resolved', reason: undefined }
-    for (const status of ['not_found', 'invalid', 'unresolved'] as const) {
-      const problem = report[status].find(p => sameItem(p.kind, p.id, m))
-      if (problem) return { ...m, status, reason: problem.reason }
-    }
-    return m
-  })
-}
-
-/* The picks the host last found gone or not valid in this conversation (one per item;
-   a later turn that verified it clears it). */
-export function unavailableMentions(messages: ChatMessage[]): Mention[] {
-  const latest = new Map<string, SentMention>()
-  for (const message of messages) {
-    for (const m of message.mentions ?? []) {
-      if (m.status !== 'pending') latest.set(`${m.kind}#${m.id}`, m)
-    }
-  }
-  return [...latest.values()]
-    .filter(m => m.status === 'not_found' || m.status === 'invalid')
-    .map(({ kind, id, name }) => ({ kind, id, name }))
-}
-
-/* Of the picks now in the input, those the host last found gone or not valid: the input marks
-   them (and says so) only while they are there. */
-export function unavailableInInput(messages: ChatMessage[], inInput: Mention[]): Mention[] {
-  return unavailableMentions(messages).filter(m => inInput.some(p => p.kind === m.kind && p.id === m.id))
-}
-
-const zhReasons: Record<string, string> = {
-  document_changed: '文档已切换，请重新选择',
-  not_found: '模型中找不到此项', not_loaded: '链接尚未加载', timeout: '读取超时',
-  revit_unreachable: '无法连接 Revit', revit_error: 'Revit 读取失败', unresolved: '原因未知',
-}
-
-/* How a sent pick reads on its chip. */
 export function mentionNote(m: SentMention): string {
-  const zh = browserLanguage() === 'zh'
-  switch (m.status) {
-    case 'resolved': return uiText("checked against the model")
-    case 'not_found': {
-      const reason = m.reason ?? 'not_found'
-      return zh ? `未使用：${zhReasons[reason] ?? reason}` : uiText("not used: {0}", reason.replace(/_/g, ' '))
-    }
-    case 'invalid': return uiText("not used: not a model item")
-    case 'unresolved': {
-      const reason = m.reason ?? 'unresolved'
-      return zh ? `未核对：${zhReasons[reason] ?? reason}` : uiText("not checked: {0}", reason.replace(/_/g, ' '))
-    }
-    default: return uiText("not checked yet")
-  }
+  return uiText(m.status === 'resolved' ? 'checked against the model' : 'not checked yet')
 }

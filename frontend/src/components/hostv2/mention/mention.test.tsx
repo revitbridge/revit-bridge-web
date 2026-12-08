@@ -433,28 +433,17 @@ describe('candidate and keyboard flow', () => {
 })
 
 describe('MentionInput rendering', () => {
-  it('renders escaped labels, invalid identity and accessible disabled input without fetching', () => {
+  it('renders escaped labels and accessible disabled input without fetching', () => {
     const fetch = vi.fn()
     const hostile: Mention = { kind: 'link', id: 15, name: '<script>alert(1)</script>' }
     const text = `${mentionLabel(level)} ${mentionLabel(sameName)} ${mentionLabel(hostile)}`
     const html = renderToStaticMarkup(<MentionInput value={text} mentions={[level, sameName, hostile]}
-      invalid={[sameName]} disabled onChange={vi.fn()} onSubmit={vi.fn()} fetchCandidates={fetch} />)
-    expect(html.match(/mention-tag is-invalid/g)).toHaveLength(1)
+      disabled onChange={vi.fn()} onSubmit={vi.fn()} fetchCandidates={fetch} />)
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;script&gt;')
     expect(html).toContain('role="combobox"')
     expect(html).toContain('disabled=""')
-    expect(html).toContain('Some model items are unavailable.')
     expect(fetch).not.toHaveBeenCalled()
-  })
-  it('says items are unavailable only when an unavailable one is in the text', () => {
-    const gone: Mention = { kind: 'level', id: 99, name: 'Gone' }
-    const props = { onChange: vi.fn(), onSubmit: vi.fn(), fetchCandidates: vi.fn() }
-    const here = renderToStaticMarkup(<MentionInput value={mentionLabel(gone)} mentions={[gone]} invalid={[gone]} {...props} />)
-    expect(here).toContain('Some model items are unavailable.')
-    const elsewhere = renderToStaticMarkup(<MentionInput value={mentionLabel(level)} mentions={[level]} invalid={[gone]} {...props} />)
-    expect(elsewhere).not.toContain('Some model items are unavailable.')
-    expect(elsewhere).not.toContain('is-invalid')
   })
   it('renders the placeholder for empty input and has no popup', () => {
     const html = renderToStaticMarkup(<MentionInput value="" mentions={[]} placeholder="Ask Revit"

@@ -1,10 +1,10 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
-    "(python_full_version < '3.14' and sys_platform != 'emscripten') or (python_full_version < '3.12' and sys_platform == 'emscripten')",
+    "python_full_version < '3.12' or (python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten')",
 ]
 
 [[package]]
@@ -766,7 +766,7 @@ wheels = [
 
 [[package]]
 name = "revit-bridge-web"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
@@ -774,6 +774,7 @@ dependencies = [
     { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "pyyaml" },
     { name = "revit-bridge" },
+    { name = "revit-harness" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -784,16 +785,33 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", specifier = ">=0.115" },
+    { name = "fastapi", specifier = ">=0.118" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "revit-bridge", specifier = "==0.14.0" },
+    { name = "revit-harness", specifier = "==0.1.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
+
+[[package]]
+name = "revit-harness"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "revit-bridge" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d5/39/00d7ca5c3d725e075dc3e217cf3d274a5ed2c214ed090a7d445f57d95d84/revit_harness-0.1.1.tar.gz", hash = "sha256:f18be00084f4f0cfe6248182770f14de1d314d2ef397322e444a40f4190027ee", size = 217419, upload-time = "2026-12-08T08:25:03.923Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/cb/be03b6dd91fe9773ebffd20b8fd423faeebc804613b442aa4112ff5feaad/revit_harness-0.1.1-py3-none-any.whl", hash = "sha256:7b58e6acf4b596cb9ff45a43203d9d701306cf581be0f68495bdedc2f15e5345", size = 132779, upload-time = "2026-12-08T08:25:02.859Z" },
+]
 
 [[package]]
 name = "rpds-py"
